@@ -312,4 +312,30 @@ public class SyncOverAsyncCodeFixTests
             }
             """);
     }
+
+    [Fact]
+    public async Task DatabaseFacade_FixAll_Fixed()
+    {
+        await EfLintTestResources.VerifyFixAllAsync<SyncOverAsyncAnalyzer, SyncOverAsyncCodeFixProvider>(
+            """
+            public class Sample
+            {
+                public async Task M(BlogContext db, CancellationToken ct)
+                {
+                    db.Database.{|EFL2001:EnsureCreated|}();
+                    var n = db.Database.{|EFL2001:ExecuteSqlRaw|}("DELETE FROM Blogs");
+                }
+            }
+            """,
+            """
+            public class Sample
+            {
+                public async Task M(BlogContext db, CancellationToken ct)
+                {
+                    await db.Database.EnsureCreatedAsync(ct);
+                    var n = await db.Database.ExecuteSqlRawAsync("DELETE FROM Blogs", ct);
+                }
+            }
+            """);
+    }
 }
