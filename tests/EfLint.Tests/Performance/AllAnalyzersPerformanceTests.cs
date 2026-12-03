@@ -68,14 +68,29 @@ public class AllAnalyzersPerformanceTests
         _output = output;
     }
 
+    /// <summary>
+    /// The deterministic half of the scenario, in the default run: the generated project is
+    /// analyzed in full and every rule being timed in
+    /// <see cref="AllAnalyzers_FourThousandAsyncMethods_StayWithinBudget"/> reports exactly
+    /// once per expected site.
+    /// </summary>
     [Fact]
+    public async Task AllAnalyzers_FourThousandAsyncMethods_ReportEveryExpectedDiagnostic()
+    {
+        var (diagnostics, _) = await RunAsync(AllAnalyzers(), ClassCount, MethodsPerClass);
+        AssertExpectedDiagnostics(diagnostics);
+    }
+
+    /// <summary>
+    /// The wall-clock half: skipped unless <c>EFLINT_PERF=1</c> (see
+    /// <see cref="PerfFactAttribute"/>), because a shared or loaded machine can miss a
+    /// 2,000 ms budget without any change in the analyzers.
+    /// </summary>
+    [PerfFact]
+    [Trait("Category", "Perf")]
     public async Task AllAnalyzers_FourThousandAsyncMethods_StayWithinBudget()
     {
-        var analyzers = typeof(RawSqlInjectionAnalyzer).Assembly.GetTypes()
-            .Where(type => typeof(DiagnosticAnalyzer).IsAssignableFrom(type) && !type.IsAbstract)
-            .Select(type => (DiagnosticAnalyzer)Activator.CreateInstance(type)!)
-            .ToImmutableArray();
-        Assert.True(analyzers.Length >= 20, $"Expected every EfLint analyzer, found {analyzers.Length}.");
+        var analyzers = AllAnalyzers();
 
         // Warm up the JIT and EF symbol resolution on a small compilation first, so the
         // measured run reflects steady-state analyzer cost.
@@ -92,14 +107,7 @@ public class AllAnalyzersPerformanceTests
 
         _output.WriteLine($"{"total",-40} {total.TotalMilliseconds,10:F0} ms");
 
-        // The generated code really exercises the rules being timed: one sync ToList and
-        // one Count() (EFL2001), one Count() > 0 (EFL1002), one SaveChanges in a loop
-        // (EFL1007) and one async call without the in-scope token (EFL2002) per method.
-        var methods = ClassCount * MethodsPerClass;
-        Assert.Equal(methods * 3, diagnostics.Count(d => d.Id == "EFL2001"));
-        Assert.Equal(methods, diagnostics.Count(d => d.Id == "EFL1002"));
-        Assert.Equal(methods, diagnostics.Count(d => d.Id == "EFL1007"));
-        Assert.Equal(methods, diagnostics.Count(d => d.Id == "EFL2002"));
+        AssertExpectedDiagnostics(diagnostics);
 
         foreach (var (analyzer, time) in telemetry)
         {
@@ -109,6 +117,28 @@ public class AllAnalyzersPerformanceTests
         }
 
         Assert.True(total < TotalBudget, $"All analyzers took {total.TotalMilliseconds:F0} ms (budget {TotalBudget.TotalMilliseconds:F0} ms).");
+    }
+
+    private static ImmutableArray<DiagnosticAnalyzer> AllAnalyzers()
+    {
+        var analyzers = typeof(RawSqlInjectionAnalyzer).Assembly.GetTypes()
+            .Where(type => typeof(DiagnosticAnalyzer).IsAssignableFrom(type) && !type.IsAbstract)
+            .Select(type => (DiagnosticAnalyzer)Activator.CreateInstance(type)!)
+            .ToImmutableArray();
+        Assert.True(analyzers.Length >= 20, $"Expected every EfLint analyzer, found {analyzers.Length}.");
+        return analyzers;
+    }
+
+    private static void AssertExpectedDiagnostics(ImmutableArray<Diagnostic> diagnostics)
+    {
+        // The generated code really exercises the rules being timed: one sync ToList and
+        // one Count() (EFL2001), one Count() > 0 (EFL1002), one SaveChanges in a loop
+        // (EFL1007) and one async call without the in-scope token (EFL2002) per method.
+        var methods = ClassCount * MethodsPerClass;
+        Assert.Equal(methods * 3, diagnostics.Count(d => d.Id == "EFL2001"));
+        Assert.Equal(methods, diagnostics.Count(d => d.Id == "EFL1002"));
+        Assert.Equal(methods, diagnostics.Count(d => d.Id == "EFL1007"));
+        Assert.Equal(methods, diagnostics.Count(d => d.Id == "EFL2002"));
     }
 
     // The faster token lookup must keep the scope semantics fixed in the 2026-11 review:

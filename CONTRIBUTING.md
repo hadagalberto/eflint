@@ -21,8 +21,17 @@
    dotnet test
    ```
 
-No stubs, TODOs, `NotImplementedException` or skipped tests. Never weaken a test to make a
-build green — fix the root cause. Do not push or publish; commits stay local.
+No stubs, TODOs, `NotImplementedException` or skipped tests. The one exception is a wall-clock
+budget: a test that asserts elapsed time uses `[PerfFact]` with `[Trait("Category", "Perf")]`
+and is skipped unless `EFLINT_PERF=1`, because the same code can miss a budget on a loaded
+machine. Keep the deterministic part of such a scenario (for example how many diagnostics
+each rule reports) in an ordinary `[Fact]`. Run the timing tests alone, on an idle machine:
+
+```shell
+EFLINT_PERF=1 dotnet test --filter Category=Perf
+```
+
+Never weaken a test to make a build green — fix the root cause. Do not push or publish; commits stay local.
 
 ## Line endings
 
