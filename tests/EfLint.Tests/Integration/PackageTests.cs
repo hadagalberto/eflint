@@ -280,11 +280,14 @@ public class PackageTests
                 """;
 
             // EFL1009 defaults to Info, which the build log does not show; raise it to a warning.
+            // A global config applies by key, not by path: on macOS the temp folder is a
+            // symlink (/var -> /private/var), and an .editorconfig [*.cs] section did not match
+            // the source paths the compiler saw.
             var projectDirectory = Path.Combine(workspace, "contains");
             Directory.CreateDirectory(projectDirectory);
             await File.WriteAllTextAsync(
-                Path.Combine(projectDirectory, ".editorconfig"),
-                "root = true\n\n[*.cs]\ndotnet_diagnostic.EFL1009.severity = warning\n");
+                Path.Combine(projectDirectory, ".globalconfig"),
+                "is_global = true\ndotnet_diagnostic.EFL1009.severity = warning\n");
 
             var (exitCode, output) = await PackedPackageHarness.BuildConsumerProjectAsync(
                 workspace, "contains", packagePath, program, targetFramework, efCoreVersion, noWarn: "CS1591");
