@@ -8,8 +8,35 @@ do Entity Framework Core em tempo de compilação. Funciona no Visual Studio, Ri
 
 ## Instalação
 
+O EfLint ainda não está no NuGet.org. Gere o pacote a partir do código-fonte e instale-o a
+partir de uma pasta local:
+
 ```shell
-dotnet add package EfLint
+git clone https://github.com/hadagalberto/eflint.git
+dotnet pack eflint/src/EfLint.Package/EfLint.Package.csproj -c Release -o ./eflint-packages
+cd caminho/para/SeuProjeto
+dotnet add package EfLint --source caminho/para/eflint-packages
+```
+
+O NuGet guarda em cache cada pacote por id e versão. Ao gerar o pacote de novo depois de
+atualizar o repositório, use uma nova versão para que o projeto não continue usando a cópia
+em cache:
+
+```shell
+dotnet pack eflint/src/EfLint.Package/EfLint.Package.csproj -c Release -o ./eflint-packages -p:VersionSuffix=local.2
+dotnet add package EfLint --source caminho/para/eflint-packages --version 0.1.0-local.2
+```
+
+Quando o pacote for publicado, bastará `dotnet add package EfLint`.
+
+### Desligando o EfLint
+
+O pacote importa a propriedade de build `EfLintEnabled` (padrão `true`). Defina-a como
+`false` para remover os analisadores do EfLint de um build sem desinstalar o pacote, por
+exemplo em um `Directory.Build.props` ou na linha de comando:
+
+```shell
+dotnet build -p:EfLintEnabled=false
 ```
 
 ## Regras
