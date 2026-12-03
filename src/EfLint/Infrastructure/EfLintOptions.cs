@@ -40,6 +40,14 @@ internal sealed class EfLintOptions
             : defaultValue;
     }
 
+    /// <summary>Reads a boolean option such as <c>eflint.EFL1005.includeFiltered</c>.</summary>
+    public bool GetBool(string key, bool defaultValue)
+    {
+        return TryGet(key, out var value) && bool.TryParse(value.Trim(), out var result)
+            ? result
+            : defaultValue;
+    }
+
     private bool TryGet(string key, out string value)
     {
         if (_options.TryGetValue(key, out var raw) && !string.IsNullOrWhiteSpace(raw))

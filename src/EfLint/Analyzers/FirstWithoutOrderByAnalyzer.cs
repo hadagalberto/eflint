@@ -8,12 +8,29 @@ using EfLint.Infrastructure;
 namespace EfLint.Analyzers;
 
 /// <summary>
-/// EFL1005: First/FirstOrDefault without an explicit ordering selects a non-deterministic row.
+/// EFL1005: First/Last (sync and async) without an explicit ordering.
+/// <para>
+/// <c>First</c>/<c>FirstOrDefault</c> are reported only when the query has neither an
+/// ordering nor a filter (a predicate argument or a <c>Where</c> in the chain). That is the
+/// same condition as EF Core's own <c>CoreEventId.FirstWithoutOrderByAndFilterWarning</c>:
+/// a filtered lookup such as <c>First(p =&gt; p.Id == id)</c> is usually deterministic. The
+/// option <c>eflint.EFL1005.includeFiltered = true</c> reports filtered queries too.
+/// <c>Last</c>/<c>LastOrDefault</c> are always reported without an ordering: EF Core
+/// cannot translate them and throws.
+/// </para>
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FirstWithoutOrderByAnalyzer : DiagnosticAnalyzer
 {
     private const int MaxChainDepth = 64;
+
+    internal const string IncludeFilteredOption = "eflint.EFL1005.includeFiltered";
+
+    private static readonly ImmutableHashSet<string> FirstNames = ImmutableHashSet.Create(
+        "First", "FirstOrDefault", "FirstAsync", "FirstOrDefaultAsync");
+
+    private static readonly ImmutableHashSet<string> LastNames = ImmutableHashSet.Create(
+        "Last", "LastOrDefault", "LastAsync", "LastOrDefaultAsync");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(EfLintDiagnostics.FirstWithoutOrderBy);
@@ -41,20 +58,22 @@ public sealed class FirstWithoutOrderByAnalyzer : DiagnosticAnalyzer
     {
         var invocation = (IInvocationOperation)context.Operation;
         var name = invocation.TargetMethod.Name;
-        if (name != "First" && name != "FirstOrDefault")
+        var isLast = LastNames.Contains(name);
+        if (!isLast && !FirstNames.Contains(name))
         {
             return;
         }
 
-        // First/FirstOrDefault materialize a query: the EF query is the receiver/source,
-        // not the invocation itself.
+        // First/Last materialize a query: the EF query is the receiver/source, not the
+        // invocation itself.
         var source = GetQuerySource(invocation, symbols);
         if (source is null || !QueryChain.IsEfQuery(source, symbols))
         {
             return;
         }
 
-        if (HasOrdering(source, symbols))
+        var (hasOrdering, hasFilter) = InspectChain(source, symbols);
+        if (hasOrdering)
         {
             return;
         }
@@ -65,15 +84,25 @@ public sealed class FirstWithoutOrderByAnalyzer : DiagnosticAnalyzer
             return;
         }
 
+        var isFiltered = hasFilter || HasPredicateArgument(invocation, source);
+        if (!isLast && isFiltered && !options.GetBool(IncludeFilteredOption, defaultValue: false))
+        {
+            return;
+        }
+
         context.ReportDiagnostic(Diagnostic.Create(
             EfLintDiagnostics.FirstWithoutOrderBy,
             GetNameLocation(invocation),
             name));
     }
 
-    /// <summary>Walks the query chain below the materializer looking for an ordering operator.</summary>
-    private static bool HasOrdering(IOperation source, EfSymbols symbols)
+    /// <summary>
+    /// Walks the query chain below the materializer looking for an ordering operator and
+    /// for a filter (<c>Where</c>).
+    /// </summary>
+    private static (bool HasOrdering, bool HasFilter) InspectChain(IOperation source, EfSymbols symbols)
     {
+        var hasFilter = false;
         var current = RawSqlHelpers.Unwrap(source);
         for (var depth = 0; depth < MaxChainDepth && current is not null; depth++)
         {
@@ -81,13 +110,15 @@ public sealed class FirstWithoutOrderByAnalyzer : DiagnosticAnalyzer
             {
                 if (IsOrderingOperator(invocation.TargetMethod, symbols))
                 {
-                    return true;
+                    return (true, hasFilter);
                 }
+
+                hasFilter |= QueryChain.IsQueryOperatorNamed(invocation.TargetMethod, symbols, "Where");
 
                 var next = GetQuerySource(invocation, symbols);
                 if (next is null)
                 {
-                    return false;
+                    return (false, hasFilter);
                 }
 
                 current = RawSqlHelpers.Unwrap(next);
@@ -100,7 +131,26 @@ public sealed class FirstWithoutOrderByAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
-            return false;
+            return (false, hasFilter);
+        }
+
+        return (false, hasFilter);
+    }
+
+    /// <summary>True when the materializer itself takes a predicate: <c>First(p =&gt; p.Id == id)</c>.</summary>
+    private static bool HasPredicateArgument(IInvocationOperation invocation, IOperation source)
+    {
+        foreach (var argument in invocation.Arguments)
+        {
+            if (ReferenceEquals(argument.Value, source) || argument.Parameter is null)
+            {
+                continue;
+            }
+
+            if (argument.Parameter.Type is INamedTypeSymbol { Name: "Expression" or "Func" })
+            {
+                return true;
+            }
         }
 
         return false;

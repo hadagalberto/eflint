@@ -170,12 +170,12 @@ public static class EfLintDiagnostics
 
     public static readonly DiagnosticDescriptor FirstWithoutOrderBy = new(
         id: FirstWithoutOrderById,
-        title: "First/FirstOrDefault without OrderBy",
+        title: "First/Last without OrderBy",
         messageFormat: "'{0}' has no OrderBy; the selected row is non-deterministic",
         category: "Performance",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "Without an explicit OrderBy the database may return any matching row, and the choice can change between calls or query plans. Add a deterministic ordering before First/FirstOrDefault.",
+        description: "Without an explicit OrderBy and without a filter the database may return any row, and the choice can change between calls or query plans. Last/LastOrDefault without OrderBy cannot be translated by EF Core and throw at runtime. Filtered First/FirstOrDefault calls are not reported unless eflint.EFL1005.includeFiltered = true.",
         helpLinkUri: Help(FirstWithoutOrderById));
 
     public static readonly DiagnosticDescriptor PaginationWithoutOrderBy = new(

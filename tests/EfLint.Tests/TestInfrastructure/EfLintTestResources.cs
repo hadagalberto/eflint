@@ -52,6 +52,20 @@ internal static class EfLintTestResources
         return test.RunAsync();
     }
 
+    /// <summary>Runs an analyzer test with an .editorconfig that applies to every source file.</summary>
+    public static Task VerifyAnalyzerWithEditorConfigAsync<TAnalyzer>(string code, string editorConfigEntries)
+        where TAnalyzer : DiagnosticAnalyzer, new()
+    {
+        var test = new CSharpAnalyzerTest<TAnalyzer, DefaultVerifier>
+        {
+            ReferenceAssemblies = EfCore,
+            TestCode = WithModel(code),
+        };
+        test.TestState.AnalyzerConfigFiles.Add(("/.editorconfig", "root = true\n\n[*.cs]\n" + editorConfigEntries + "\n"));
+
+        return test.RunAsync();
+    }
+
     /// <summary>
     /// Runs a code-fix test twice, once with LF and once with CRLF sources. Code fixes must
     /// preserve the document's own line endings, so a fix that hard-codes either style fails

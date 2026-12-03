@@ -46,7 +46,7 @@ dotnet build -p:EfLintEnabled=false
 | EFL1002 | Performance | `Count()` compared with zero/one instead of `Any()` | ✅ | [EFL1002](docs/rules/EFL1002.md) |
 | EFL1003 | Performance | Read-only query without `AsNoTracking()` | ✅ | [EFL1003](docs/rules/EFL1003.md) |
 | EFL1004 | Performance | Possible N+1 query pattern in a loop | — | [EFL1004](docs/rules/EFL1004.md) |
-| EFL1005 | Performance | `First`/`FirstOrDefault` without `OrderBy` | — | [EFL1005](docs/rules/EFL1005.md) |
+| EFL1005 | Performance | Unfiltered `First`/`FirstOrDefault` (sync or async), or any `Last`, without `OrderBy` | — | [EFL1005](docs/rules/EFL1005.md) |
 | EFL1006 | Performance | `Skip`/`Take` without `OrderBy` | — | [EFL1006](docs/rules/EFL1006.md) |
 | EFL1007 | Performance | `SaveChanges` inside a loop | ✅ | [EFL1007](docs/rules/EFL1007.md) |
 | EFL1008 | Performance | Entity loaded only to be deleted or updated | — | [EFL1008](docs/rules/EFL1008.md) |

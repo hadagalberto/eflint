@@ -109,6 +109,15 @@ public static class Program
     public static Blog FirstWithoutOrderBy(BlogContext context) =>
         context.Blogs.AsNoTracking().First();
 
+    // EFL1005 — the async variants are covered too.
+    public static Task<Blog?> FirstAsyncWithoutOrderBy(BlogContext context, CancellationToken cancellationToken) =>
+        context.Blogs.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+
+    // Not reported: a lookup by key is deterministic, like EF Core's own
+    // FirstWithoutOrderByAndFilterWarning (opt in with eflint.EFL1005.includeFiltered).
+    public static Blog? FindBlog(BlogContext context, int id) =>
+        context.Blogs.AsNoTracking().FirstOrDefault(b => b.Id == id);
+
     // EFL1006 — Skip() without OrderBy.
     public static List<Blog> PaginationWithoutOrderBy(BlogContext context) =>
         context.Blogs.AsNoTracking().Skip(5).ToList();
