@@ -52,8 +52,10 @@ public sealed class CountComparisonAnalyzer : DiagnosticAnalyzer
         var invocation = (IInvocationOperation)context.Operation;
         if (!ReplacementNames.TryGetValue(invocation.TargetMethod.Name, out var replacementName)
             || !QueryChain.IsMaterializer(invocation.TargetMethod, symbols)
-            || !IsOnEfQuery(invocation, symbols)
-            || !IsExistenceComparison(invocation))
+            // Cheap syntactic-shape check first: the query-chain walk is far more expensive
+            // and most Count() calls are not compared with zero or one.
+            || !IsExistenceComparison(invocation)
+            || !IsOnEfQuery(invocation, symbols))
         {
             return;
         }

@@ -13,6 +13,9 @@ internal static class EfOperationHelpers
     // local reference (the old behaviour was O(assignments x references)).
     private static readonly ConditionalWeakTable<IOperation, Dictionary<ILocalSymbol, List<(int Position, IOperation Value)>>> LastValueIndex = new();
 
+    // CancellationToken parameters/locals per member body, computed once per body.
+    private static readonly ConditionalWeakTable<IOperation, List<ISymbol>> CancellationTokenCandidates = new();
+
     /// <summary>Returns the innermost function (method, lambda or local function) containing an operation.</summary>
     public static IOperation? FindEnclosingFunction(IOperation operation)
     {
@@ -54,14 +57,21 @@ internal static class EfOperationHelpers
 
     /// <summary>
     /// Finds a CancellationToken that is lexically in scope at the given operation.
-    /// Uses the semantic model's LookupSymbols instead of a syntactic scan: a token
-    /// declared earlier in a sibling block is not in scope, and passing it to the
-    /// code fix would produce CS0103.
+    /// <para>
+    /// Candidates are the CancellationToken parameters and locals declared in the
+    /// enclosing member (method, lambda and local-function parameters, locals, <c>out var</c>,
+    /// pattern, <c>foreach</c>, <c>using</c> and <c>catch</c> variables) plus primary
+    /// constructor parameters. Each candidate is then confirmed with a name-filtered
+    /// <see cref="SemanticModel.LookupSymbols(int, INamespaceOrTypeSymbol, string, bool)"/>:
+    /// a token declared earlier in a sibling block is not in scope, and passing it to the
+    /// code fix would produce CS0103. An unfiltered lookup enumerated every type and
+    /// namespace in scope once per diagnostic and dominated build time on large projects.
+    /// </para>
     /// </summary>
     public static ISymbol? FindCancellationTokenInScope(IOperation operation, EfSymbols symbols)
     {
         var model = operation.SemanticModel;
-        if (model is null)
+        if (model is null || symbols.CancellationToken is null)
         {
             return null;
         }
@@ -70,22 +80,15 @@ internal static class EfOperationHelpers
         ISymbol? best = null;
         var bestPosition = -1;
 
-        foreach (var candidate in model.LookupSymbols(usePosition))
+        foreach (var candidate in GetCancellationTokenCandidates(GetRootOperation(operation), symbols))
         {
-            ITypeSymbol? type = candidate switch
-            {
-                ILocalSymbol local => local.Type,
-                IParameterSymbol parameter => parameter.Type,
-                _ => null,
-            };
-
-            if (type is null || !symbols.IsCancellationTokenType(type))
+            var declarationPosition = GetDeclarationPosition(candidate);
+            if (declarationPosition > usePosition || declarationPosition <= bestPosition)
             {
                 continue;
             }
 
-            var declarationPosition = GetDeclarationPosition(candidate);
-            if (declarationPosition <= usePosition && declarationPosition > bestPosition)
+            if (IsInScope(model, usePosition, candidate))
             {
                 best = candidate;
                 bestPosition = declarationPosition;
@@ -93,6 +96,125 @@ internal static class EfOperationHelpers
         }
 
         return best;
+    }
+
+    private static bool IsInScope(SemanticModel model, int position, ISymbol candidate)
+    {
+        foreach (var symbol in model.LookupSymbols(position, name: candidate.Name))
+        {
+            if (SymbolEqualityComparer.Default.Equals(symbol, candidate))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static IOperation GetRootOperation(IOperation operation)
+    {
+        var current = operation;
+        while (current.Parent is not null)
+        {
+            current = current.Parent;
+        }
+
+        return current;
+    }
+
+    private static List<ISymbol> GetCancellationTokenCandidates(IOperation root, EfSymbols symbols)
+    {
+        return CancellationTokenCandidates.GetValue(root, rootOperation =>
+        {
+            var candidates = new List<ISymbol>();
+
+            void Add(ISymbol? symbol, ITypeSymbol? type)
+            {
+                if (symbol is not null && symbols.IsCancellationTokenType(type))
+                {
+                    candidates.Add(symbol);
+                }
+            }
+
+            void AddParameters(ISymbol? function)
+            {
+                if (function is IMethodSymbol method)
+                {
+                    foreach (var parameter in method.Parameters)
+                    {
+                        Add(parameter, parameter.Type);
+                    }
+                }
+            }
+
+            var member = GetFunctionSymbol(rootOperation) ?? rootOperation.SemanticModel?.GetDeclaredSymbol(rootOperation.Syntax);
+            AddParameters(member);
+            AddPrimaryConstructorParameters(member?.ContainingType, Add);
+
+            foreach (var node in rootOperation.DescendantsAndSelf())
+            {
+                switch (node)
+                {
+                    case IVariableDeclaratorOperation declarator:
+                        Add(declarator.Symbol, declarator.Symbol.Type);
+                        break;
+                    case ILocalReferenceOperation { IsDeclaration: true } declaration:
+                        Add(declaration.Local, declaration.Local.Type);
+                        break;
+                    case IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol patternLocal }:
+                        Add(patternLocal, patternLocal.Type);
+                        break;
+                    case IRecursivePatternOperation { DeclaredSymbol: ILocalSymbol recursiveLocal }:
+                        Add(recursiveLocal, recursiveLocal.Type);
+                        break;
+                    case IForEachLoopOperation loop:
+                        foreach (var local in loop.Locals)
+                        {
+                            Add(local, local.Type);
+                        }
+
+                        break;
+                    case ICatchClauseOperation catchClause:
+                        foreach (var local in catchClause.Locals)
+                        {
+                            Add(local, local.Type);
+                        }
+
+                        break;
+                    case IAnonymousFunctionOperation lambda:
+                        AddParameters(lambda.Symbol);
+                        break;
+                    case ILocalFunctionOperation localFunction:
+                        AddParameters(localFunction.Symbol);
+                        break;
+                }
+            }
+
+            return candidates;
+        });
+    }
+
+    /// <summary>C# 12 primary constructor parameters are in scope in every instance member.</summary>
+    private static void AddPrimaryConstructorParameters(INamedTypeSymbol? type, System.Action<ISymbol?, ITypeSymbol?> add)
+    {
+        if (type is null)
+        {
+            return;
+        }
+
+        foreach (var constructor in type.InstanceConstructors)
+        {
+            foreach (var reference in constructor.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax() is Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax)
+                {
+                    foreach (var parameter in constructor.Parameters)
+                    {
+                        add(parameter, parameter.Type);
+                    }
+                }
+            }
+        }
     }
 
     private static int GetDeclarationPosition(ISymbol symbol)
