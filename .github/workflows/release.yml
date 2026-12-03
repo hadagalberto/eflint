@@ -1,0 +1,65 @@
+name: Release package
+
+# Manual only: this workflow never runs on push, pull request or tag. It builds, tests and
+# packs EfLint with an explicit version and uploads the .nupkg as a workflow artifact.
+# Pushing to NuGet.org happens only when the person who starts the run sets "publish" to
+# true and the repository has a NUGET_API_KEY secret.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version (for example 0.1.0 or 0.2.0-preview.1)
+        required: true
+        type: string
+      publish:
+        description: Push the package to NuGet.org
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build (warnings as errors)
+        run: dotnet build -warnaserror
+
+      - name: Test
+        run: dotnet test --no-build --nologo
+
+      # The version goes through an environment variable, never straight into the script.
+      - name: Pack
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
+        run: |
+          if ! printf '%s' "$PACKAGE_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "Invalid version: $PACKAGE_VERSION" >&2
+            exit 1
+          fi
+          dotnet pack src/EfLint.Package/EfLint.Package.csproj -c Release --nologo -o artifacts "-p:Version=$PACKAGE_VERSION"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eflint-${{ inputs.version }}
+          path: artifacts/*.nupkg
+
+      - name: Push to NuGet.org
+        if: ${{ inputs.publish }}
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          if [ -z "$NUGET_API_KEY" ]; then
+            echo "NUGET_API_KEY is not set; refusing to publish." >&2
+            exit 1
+          fi
+          dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
