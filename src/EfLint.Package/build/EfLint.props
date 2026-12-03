@@ -1,12 +1,10 @@
 <Project>
 
-  <!-- Imported automatically when the EfLint analyzer package is installed. -->
+  <!-- Imported automatically when the EfLint analyzer package is installed.
+       Set EfLintEnabled to false (in the project file, Directory.Build.props or with
+       -p:EfLintEnabled=false) to remove the EfLint analyzers from the compilation. -->
   <PropertyGroup>
     <EfLintEnabled Condition="'$(EfLintEnabled)' == ''">true</EfLintEnabled>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(EfLintEnabled)' == 'true'">
-    <DefineConstants>$(DefineConstants);EFLINT_ENABLED</DefineConstants>
   </PropertyGroup>
 
 </Project>

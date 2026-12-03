@@ -4,8 +4,34 @@ Roslyn analyzers and code fixes for Entity Framework Core. EfLint catches EF Cor
 
 ## Install
 
+EfLint is not on NuGet.org yet. Build the package from source and install it from a local
+folder feed:
+
+```shell
+git clone https://github.com/hadagalberto/eflint.git
+dotnet pack eflint/src/EfLint.Package/EfLint.Package.csproj -c Release -o ./eflint-packages
+cd path/to/YourProject
+dotnet add package EfLint --source path/to/eflint-packages
 ```
-dotnet add package EfLint
+
+NuGet caches a package by id and version. When you rebuild the package after pulling new
+commits, give it a new version so your project does not keep the cached copy:
+
+```shell
+dotnet pack eflint/src/EfLint.Package/EfLint.Package.csproj -c Release -o ./eflint-packages -p:VersionSuffix=local.2
+dotnet add package EfLint --source path/to/eflint-packages --version 0.1.0-local.2
+```
+
+Once the package is published, `dotnet add package EfLint` alone will be enough.
+
+### Turning EfLint off
+
+The package imports a build property, `EfLintEnabled` (default `true`). Set it to `false`
+to remove the EfLint analyzers from a build without uninstalling the package, for example
+in a `Directory.Build.props` or on the command line:
+
+```shell
+dotnet build -p:EfLintEnabled=false
 ```
 
 ## Rules

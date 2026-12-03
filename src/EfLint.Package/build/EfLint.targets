@@ -1,0 +1,15 @@
+<Project>
+
+  <!-- NuGet adds the package's analyzers as Analyzer items while resolving the assets
+       file, so they can only be removed from a target that runs after that step. -->
+  <Target Name="EfLintRemoveAnalyzers"
+          AfterTargets="ResolveLockFileAnalyzers"
+          BeforeTargets="CoreCompile"
+          Condition="'$(EfLintEnabled)' == 'false'">
+    <ItemGroup>
+      <_EfLintAnalyzer Include="@(Analyzer)" Condition="'%(Filename)' == 'EfLint' or '%(Filename)' == 'EfLint.CodeFixes'" />
+      <Analyzer Remove="@(_EfLintAnalyzer)" />
+    </ItemGroup>
+  </Target>
+
+</Project>

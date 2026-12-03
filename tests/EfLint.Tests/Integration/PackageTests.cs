@@ -99,6 +99,83 @@ public class PackageTests
         }
     }
 
+    /// <summary>
+    /// P1-6: the package carries the metadata nuget.org shows (project URL, release notes,
+    /// icon) and the build targets that implement <c>EfLintEnabled</c>.
+    /// </summary>
+    [Fact]
+    public async Task Nuspec_HasProjectUrlReleaseNotesIconAndTargets()
+    {
+        var packagePath = await PackedPackageHarness.GetSharedPackageAsync();
+        using var archive = ZipFile.OpenRead(packagePath);
+        var entries = archive.Entries.Select(entry => entry.FullName).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("icon.png", entries);
+        Assert.Contains("build/EfLint.props", entries);
+        Assert.Contains("build/EfLint.targets", entries);
+
+        var nuspecEntry = archive.GetEntry("EfLint.nuspec");
+        Assert.NotNull(nuspecEntry);
+        using var reader = new StreamReader(nuspecEntry!.Open());
+        var nuspec = System.Xml.Linq.XDocument.Parse(await reader.ReadToEndAsync());
+        var metadata = nuspec.Root!.Elements().Single(element => element.Name.LocalName == "metadata");
+        string? Value(string name) => metadata.Elements().SingleOrDefault(element => element.Name.LocalName == name)?.Value;
+
+        Assert.Equal("https://github.com/hadagalberto/eflint", Value("projectUrl"));
+        Assert.Contains("CHANGELOG.md", Value("releaseNotes") ?? string.Empty);
+        Assert.Equal("icon.png", Value("icon"));
+        Assert.Equal("true", Value("developmentDependency"));
+    }
+
+    /// <summary>
+    /// P1-6: a real <c>dotnet build</c> of a consumer project that installs the packed
+    /// package. With the defaults the EfLint diagnostics appear in the build output; with
+    /// <c>-p:EfLintEnabled=false</c> the analyzers are removed from the compilation and none
+    /// of them appear. The compiler's own output is the oracle.
+    /// </summary>
+    [Fact]
+    public async Task EfLintEnabledFalse_DisablesAnalyzers()
+    {
+        var packagePath = await PackedPackageHarness.GetSharedPackageAsync();
+        var workspace = PackedPackageHarness.CreateWorkspace("eflint-enabled-tests");
+        try
+        {
+            const string program = """
+                using Microsoft.EntityFrameworkCore;
+
+                public class Post { public int Id { get; set; } public string Name { get; set; } = ""; }
+
+                public class BlogContext : DbContext
+                {
+                    public DbSet<Post> Posts => Set<Post>();
+                }
+
+                public static class Queries
+                {
+                    public static object Query(BlogContext db, string search) =>
+                        db.Posts.FromSqlRaw("SELECT * FROM Posts WHERE Name = '" + search + "'");
+                }
+                """;
+
+            var (enabledExit, enabledOutput) = await PackedPackageHarness.BuildConsumerProjectAsync(
+                workspace, "enabled", packagePath, program);
+            Assert.True(enabledExit == 0, Tail(enabledOutput));
+            Assert.Contains("EFL3001", enabledOutput);
+
+            var (disabledExit, disabledOutput) = await PackedPackageHarness.BuildConsumerProjectAsync(
+                workspace, "disabled", packagePath, program, "-p:EfLintEnabled=false");
+            Assert.True(disabledExit == 0, Tail(disabledOutput));
+            Assert.DoesNotMatch(@"EFL\d{4}", disabledOutput);
+            Assert.DoesNotContain("CS8032", disabledOutput);
+        }
+        finally
+        {
+            PackedPackageHarness.TryDeleteDirectory(workspace);
+        }
+    }
+
+    private static string Tail(string output) =>
+        output.Length <= 4000 ? output : output.Substring(output.Length - 4000);
+
     private static async Task AssertPackageCanBeConsumedAsync(string workspace, string packagePath)
     {
         var output = await PackedPackageHarness.CompileWithPackedAnalyzerAsync(

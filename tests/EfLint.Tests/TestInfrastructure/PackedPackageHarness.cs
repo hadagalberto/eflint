@@ -31,12 +31,86 @@ internal static class PackedPackageHarness
 
     private static async Task<string> PackSharedAsync()
     {
+        // A unique prerelease version: a consumer restore can never pick up a stale EfLint
+        // package that an earlier run (or a developer) left in a NuGet cache.
         var workspace = CreateWorkspace("eflint-shared-package");
-        var directory = await PackAsync(workspace, DotNetRunner.FindRepositoryRoot()).ConfigureAwait(false);
+        var directory = await PackAsync(
+            workspace,
+            DotNetRunner.FindRepositoryRoot(),
+            "test" + Guid.NewGuid().ToString("N").Substring(0, 12)).ConfigureAwait(false);
         return Directory.GetFiles(directory, "*.nupkg").Single();
     }
 
-    public static async Task<string> PackAsync(string workspace, string repositoryRoot)
+    /// <summary>The package version encoded in a nupkg file name such as EfLint.0.1.0-test1.nupkg.</summary>
+    public static string GetPackageVersion(string packagePath) =>
+        Path.GetFileNameWithoutExtension(packagePath).Substring("EfLint.".Length);
+
+    /// <summary>
+    /// Creates a real SDK-style consumer project that references the packed EfLint package
+    /// from a local folder feed and runs <c>dotnet build</c> on it. Packages restore into an
+    /// isolated folder, with the user's global packages folder as a read-only fallback so
+    /// EF Core does not have to be downloaded again.
+    /// </summary>
+    public static async Task<(int ExitCode, string Output)> BuildConsumerProjectAsync(
+        string workspace,
+        string name,
+        string packagePath,
+        string programSource,
+        params string[] buildArguments)
+    {
+        var directory = Path.Combine(workspace, name);
+        Directory.CreateDirectory(directory);
+
+        var feed = Path.GetDirectoryName(packagePath)!;
+        await File.WriteAllTextAsync(Path.Combine(directory, "nuget.config"), $$"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <configuration>
+              <packageSources>
+                <clear />
+                <add key="eflint-local" value="{{feed}}" />
+                <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+              </packageSources>
+            </configuration>
+            """).ConfigureAwait(false);
+
+        await File.WriteAllTextAsync(Path.Combine(directory, "Consumer.csproj"), $$"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <OutputType>Library</OutputType>
+                <TargetFramework>net8.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+                <NoWarn>$(NoWarn);EF1002</NoWarn>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="EfLint" Version="{{GetPackageVersion(packagePath)}}" PrivateAssets="all" />
+                <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="8.0.11" />
+              </ItemGroup>
+            </Project>
+            """).ConfigureAwait(false);
+
+        await File.WriteAllTextAsync(Path.Combine(directory, "Program.cs"), programSource).ConfigureAwait(false);
+
+        var globalPackages = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        var arguments = new List<string>
+        {
+            "build",
+            Path.Combine(directory, "Consumer.csproj"),
+            "--nologo",
+            "-v:m",
+            "-p:RestorePackagesPath=" + Path.Combine(workspace, "restored-packages"),
+        };
+        if (Directory.Exists(globalPackages))
+        {
+            arguments.Add("-p:RestoreAdditionalProjectFallbackFolders=" + globalPackages);
+        }
+
+        arguments.AddRange(buildArguments);
+        return await DotNetRunner.RunAsync(directory, arguments.ToArray()).ConfigureAwait(false);
+    }
+
+    public static async Task<string> PackAsync(string workspace, string repositoryRoot, string? versionSuffix = null)
     {
         var packageDirectory = Path.Combine(workspace, "packages");
         Directory.CreateDirectory(packageDirectory);
@@ -50,7 +124,8 @@ internal static class PackedPackageHarness
             "-o",
             packageDirectory,
             "--nologo",
-            "-v:m").ConfigureAwait(false);
+            "-v:m",
+            "-p:VersionSuffix=" + (versionSuffix ?? string.Empty)).ConfigureAwait(false);
 
         Assert.True(exitCode == 0, $"dotnet pack failed:\n{output}");
         Assert.Single(Directory.GetFiles(packageDirectory, "*.nupkg"));
@@ -120,6 +195,24 @@ internal static class PackedPackageHarness
 
     public static string CreateWorkspace(string prefix) =>
         Path.Combine(Path.GetTempPath(), $"{prefix}-{Guid.NewGuid():N}");
+
+    /// <summary>Best-effort cleanup: build servers may still hold files open on Windows.</summary>
+    public static void TryDeleteDirectory(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
 
     private const string GlobalUsings = """
         global using System;

@@ -7,14 +7,20 @@
     <IsPackable>true</IsPackable>
     <NoBuild>false</NoBuild>
     <PackageId>EfLint</PackageId>
-    <Version>0.1.0</Version>
+    <!-- Override at pack time with -p:Version=1.2.3 (the release workflow does this) or
+         add a suffix with -p:VersionSuffix=dev. -->
+    <VersionPrefix>0.1.0</VersionPrefix>
     <Title>EfLint — EF Core Roslyn analyzers</Title>
     <Description>Roslyn analyzers and code fixes that catch EF Core performance, correctness and security pitfalls at compile time.</Description>
     <PackageTags>efcore;entityframeworkcore;analyzer;roslyn;codefix;security;performance</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageProjectUrl>https://github.com/hadagalberto/eflint</PackageProjectUrl>
+    <PackageReleaseNotes>See https://github.com/hadagalberto/eflint/blob/main/CHANGELOG.md for the changes in this version.</PackageReleaseNotes>
     <DevelopmentDependency>true</DevelopmentDependency>
     <RepositoryUrl>https://github.com/hadagalberto/eflint</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,7 +30,9 @@
 
   <ItemGroup>
     <None Include="build/EfLint.props" Pack="true" PackagePath="build/EfLint.props" />
+    <None Include="build/EfLint.targets" Pack="true" PackagePath="build/EfLint.targets" />
     <None Include="README.md" Pack="true" PackagePath="README.md" />
+    <None Include="icon.png" Pack="true" PackagePath="icon.png" />
     <None Include="../EfLint/bin/$(Configuration)/netstandard2.0/EfLint.dll" Pack="true" PackagePath="analyzers/dotnet/cs/EfLint.dll" Visible="false" />
     <None Include="../EfLint.CodeFixes/bin/$(Configuration)/netstandard2.0/EfLint.CodeFixes.dll" Pack="true" PackagePath="analyzers/dotnet/cs/EfLint.CodeFixes.dll" Visible="false" />
   </ItemGroup>
