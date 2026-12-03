@@ -38,9 +38,21 @@ All notable changes to this project are documented in this file.
   constant).
 - EFL1004 follows materialized locals (including `await ...ToListAsync()`) and `for` loops that
   index them.
+- EFL1009 was silent on net10.0: C# 14 binds `array.Contains(x)` to
+  `MemoryExtensions.Contains`, which the rule now recognizes.
 
 ### Added (2026-12 improvement pass)
 
+- EFL2009: a second operation on a `DbContext` before the first one is awaited
+  (`Task.WhenAll` of two queries on one context, `Task.Run` using the context).
+- EFL2010: `.Result`, `.Wait()` or `.GetAwaiter().GetResult()` on an EF Core async call.
+- EFL3003: `ExecuteDelete`/`ExecuteUpdate` on a whole `DbSet` with no `Where`.
+- EFL2001 also reports synchronous `DatabaseFacade` calls in async methods (`ExecuteSqlRaw`,
+  `ExecuteSql`, `EnsureCreated`, `EnsureDeleted`, `Migrate`, `BeginTransaction`, `CanConnect`,
+  ...) and its code fix rewrites them to the async twins.
+- CI: a consumer smoke test installs the packed package into a fresh console project on
+  SDK 8.0.100/EF Core 8, EF Core 9 and net10.0/EF Core 10, applies the fixes with
+  `dotnet format analyzers` and rebuilds. The nupkg is uploaded as a workflow artifact.
 - Package metadata: icon, project URL, release notes; `VersionSuffix` support; a manual-only
   release workflow that never publishes on push.
 - Tests that compile fixed code and run it against SQLite in memory, run EF Core's own analyzer
