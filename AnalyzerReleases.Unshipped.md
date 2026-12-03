@@ -24,3 +24,4 @@ EFL3001 | Security | Warning | RawSqlInjectionAnalyzer, [Documentation](https://
 EFL3002 | Security | Warning | FlattenedSqlInterpolationAnalyzer, [Documentation](https://github.com/hadagalberto/eflint/blob/main/docs/rules/EFL3002.md)
 EFL3003 | Security | Warning | UnfilteredBulkWriteAnalyzer, [Documentation](https://github.com/hadagalberto/eflint/blob/main/docs/rules/EFL3003.md)
 EFL2010 | Correctness | Warning | BlockingOnEfTaskAnalyzer, [Documentation](https://github.com/hadagalberto/eflint/blob/main/docs/rules/EFL2010.md)
+EFL2009 | Correctness | Warning | ConcurrentContextUseAnalyzer, [Documentation](https://github.com/hadagalberto/eflint/blob/main/docs/rules/EFL2009.md)

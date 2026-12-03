@@ -255,6 +255,7 @@ internal static class PackedPackageHarness
         dotnet_diagnostic.EFL2006.severity = warning
         dotnet_diagnostic.EFL2007.severity = warning
         dotnet_diagnostic.EFL2008.severity = warning
+        dotnet_diagnostic.EFL2009.severity = warning
         dotnet_diagnostic.EFL2010.severity = warning
         dotnet_diagnostic.EFL3001.severity = warning
         dotnet_diagnostic.EFL3002.severity = warning

@@ -28,6 +28,7 @@ public static class EfLintDiagnostics
     public const string IncludeWithProjectionId = "EFL2006";
     public const string StringComparisonInQueryId = "EFL2007";
     public const string RedundantUpdateAttachId = "EFL2008";
+    public const string ConcurrentContextUseId = "EFL2009";
     public const string BlockingOnEfTaskId = "EFL2010";
 
     public static readonly DiagnosticDescriptor RawSqlInjection = new(
@@ -59,6 +60,16 @@ public static class EfLintDiagnostics
         isEnabledByDefault: true,
         description: "ExecuteDelete and ExecuteUpdate called directly on a DbSet translate to a DELETE or UPDATE statement without a WHERE clause, which changes every row of the table.",
         helpLinkUri: Help(UnfilteredBulkWriteId));
+
+    public static readonly DiagnosticDescriptor ConcurrentContextUse = new(
+        id: ConcurrentContextUseId,
+        title: "Concurrent operations on one DbContext",
+        messageFormat: "{0}; a DbContext does not support concurrent operations, so EF Core throws 'A second operation was started on this context instance'",
+        category: "Correctness",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "A DbContext instance is not thread-safe and allows one database operation at a time. Starting a second operation before the first one is awaited, or using the context from Task.Run while the caller continues, throws an InvalidOperationException at runtime or corrupts the context state.",
+        helpLinkUri: Help(ConcurrentContextUseId));
 
     public static readonly DiagnosticDescriptor BlockingOnEfTask = new(
         id: BlockingOnEfTaskId,

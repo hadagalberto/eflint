@@ -60,6 +60,7 @@ dotnet build -p:EfLintEnabled=false
 | EFL2006 | Correctness | `Include` ignored after a `Select` projection | ✅ | [EFL2006](docs/rules/EFL2006.md) |
 | EFL2007 | Correctness | Non-sargable string comparison inside an EF query | — | [EFL2007](docs/rules/EFL2007.md) |
 | EFL2008 | Correctness | Redundant `Update`/`Attach` on an already tracked entity | — | [EFL2008](docs/rules/EFL2008.md) |
+| EFL2009 | Correctness | Second operation on a `DbContext` before the first is awaited (`Task.WhenAll`, `Task.Run`) | — | [EFL2009](docs/rules/EFL2009.md) |
 | EFL2010 | Correctness | `.Result`, `.Wait()` or `.GetAwaiter().GetResult()` on an EF async call | — | [EFL2010](docs/rules/EFL2010.md) |
 | EFL3001 | Security | Raw SQL built from interpolated or concatenated non-constant values (SQL injection) | ✅ | [EFL3001](docs/rules/EFL3001.md) |
 | EFL3002 | Security | Interpolated SQL flattened to a `string` before reaching a raw SQL API | — | [EFL3002](docs/rules/EFL3002.md) |

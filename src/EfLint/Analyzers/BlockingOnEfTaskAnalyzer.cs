@@ -170,7 +170,7 @@ public sealed class BlockingOnEfTaskAnalyzer : DiagnosticAnalyzer
         return initializer;
     }
 
-    private static bool IsEfAsyncMethod(IMethodSymbol method, EfSymbols symbols)
+    internal static bool IsEfAsyncMethod(IMethodSymbol method, EfSymbols symbols)
     {
         if (!method.Name.EndsWith("Async", System.StringComparison.Ordinal) || !IsTaskLike(method.ReturnType))
         {
@@ -197,7 +197,7 @@ public sealed class BlockingOnEfTaskAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static bool IsTaskLike(ITypeSymbol? type)
+    internal static bool IsTaskLike(ITypeSymbol? type)
     {
         if (type is not INamedTypeSymbol named)
         {

@@ -71,6 +71,15 @@ public static class Program
         return context.Database.SqlQueryRaw<int>(sql);
     }
 
+    // EFL2009 — second query on the same context before the first one is awaited.
+    public static async Task<int> ConcurrentQueries(BlogContext context)
+    {
+        var blogs = context.Blogs.AsNoTracking().ToListAsync();
+        var count = context.Blogs.CountAsync();
+        await Task.WhenAll(blogs, count);
+        return blogs.Result.Count + count.Result;
+    }
+
     // EFL2010 — blocking on the task returned by an EF async method.
     public static int BlockingOnEfTask(BlogContext context) =>
         context.Blogs.AsNoTracking().CountAsync().Result;
