@@ -21,13 +21,14 @@ namespace EfLint.CodeFixes.Security;
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(RawSqlToFormattableStringCodeFixProvider)), Shared]
 public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
 {
-    private const string EntityFrameworkCoreNamespace = "Microsoft.EntityFrameworkCore";
     private const string FixAllEquivalenceKey = "EFL3001.UseFormattableString";
 
     public override ImmutableArray<string> FixableDiagnosticIds =>
         ImmutableArray.Create(EfLintDiagnostics.RawSqlInjectionId);
 
-    public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
+    public override FixAllProvider GetFixAllProvider() => SequentialFixAllProvider.Create(
+        FixDiagnosticWithoutImportAsync,
+        EntityFrameworkCoreImports.AddImportIfMissingAsync);
 
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)
     {
@@ -66,11 +67,40 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
         }
     }
 
+    /// <summary>Fix All entry point: the same checks as <see cref="RegisterCodeFixesAsync"/>, no import.</summary>
+    private static async Task<Document> FixDiagnosticWithoutImportAsync(
+        Document document,
+        Diagnostic diagnostic,
+        CancellationToken cancellationToken)
+    {
+        var root = await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
+        var invocation = root?.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true)
+            .FirstAncestorOrSelf<InvocationExpressionSyntax>();
+        if (invocation is null)
+        {
+            return document;
+        }
+
+        var sqlArgument = FindSqlArgument(invocation, diagnostic.Location.SourceSpan);
+        if (sqlArgument is null
+            || !TryGetMethodName(invocation.Expression, out var rawName)
+            || !RawSqlMethodNames.TryGetSafeName(rawName, out var safeName)
+            || safeName is null
+            || !CanConvert(sqlArgument.Expression))
+        {
+            return document;
+        }
+
+        return await FixAsync(document, sqlArgument.SpanStart, safeName, cancellationToken, addImport: false)
+            .ConfigureAwait(false);
+    }
+
     private static async Task<Document> FixAsync(
         Document document,
         int sqlArgumentPosition,
         string safeName,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool addImport = true)
     {
         var root = await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
         if (root is null)
@@ -127,34 +157,14 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
         }
 
         SyntaxNode newRoot = root.ReplaceNode(currentInvocation, result);
-        if (newRoot is CompilationUnitSyntax compilationUnit && !HasEntityFrameworkCoreUsing(compilationUnit))
+        if (addImport && newRoot is CompilationUnitSyntax compilationUnit && !EntityFrameworkCoreImports.HasUsingDirective(compilationUnit))
         {
-            // ElasticLineFeed always materialises as LF, which corrupts documents that use
-            // CRLF. Read the newline actually used by the document (falling back to the
-            // workspace formatting option) so the inserted using preserves its EOL style.
-            var newLine = GetDocumentNewLine(document, root);
-            var usingDirective = SyntaxFactory.UsingDirective(SyntaxFactory.ParseName(EntityFrameworkCoreNamespace))
-                .WithTrailingTrivia(SyntaxFactory.EndOfLine(newLine));
-            newRoot = compilationUnit.AddUsings(usingDirective);
+            newRoot = EntityFrameworkCoreImports.AddUsing(
+                compilationUnit,
+                EntityFrameworkCoreImports.GetNewLine(document, root));
         }
 
         return document.WithSyntaxRoot(newRoot);
-    }
-
-    private static string GetDocumentNewLine(Document document, SyntaxNode root)
-    {
-        foreach (var trivia in root.DescendantTrivia(descendIntoTrivia: true))
-        {
-            if (trivia.IsKind(SyntaxKind.EndOfLineTrivia))
-            {
-                return trivia.ToString();
-            }
-        }
-
-        // No line break anywhere in the document: defer to the workspace formatting option.
-        return document.Project.Solution.Options
-            .GetOption(Microsoft.CodeAnalysis.Formatting.FormattingOptions.NewLine, LanguageNames.CSharp)
-            ?? "\n";
     }
 
     private static ArgumentSyntax? FindSqlArgument(InvocationExpressionSyntax invocation, TextSpan span)
@@ -437,13 +447,5 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
                 methodName = string.Empty;
                 return false;
         }
-    }
-
-    private static bool HasEntityFrameworkCoreUsing(CompilationUnitSyntax root)
-    {
-        return root.DescendantNodes()
-            .OfType<UsingDirectiveSyntax>()
-            .Any(directive => directive.Name?.ToString() == EntityFrameworkCoreNamespace
-                || directive.Name?.ToString() == "global::" + EntityFrameworkCoreNamespace);
     }
 }

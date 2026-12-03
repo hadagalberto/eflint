@@ -21,7 +21,9 @@ public sealed class CountComparisonCodeFixProvider : CodeFixProvider
     public override ImmutableArray<string> FixableDiagnosticIds =>
         ImmutableArray.Create(EfLintDiagnostics.CountComparisonId);
 
-    public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
+    public override FixAllProvider GetFixAllProvider() => SequentialFixAllProvider.Create(
+        (document, diagnostic, cancellationToken) => FixAsync(document, diagnostic, cancellationToken, addImport: false),
+        EntityFrameworkCoreImports.AddImportIfUnboundAsync);
 
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)
     {
@@ -50,7 +52,8 @@ public sealed class CountComparisonCodeFixProvider : CodeFixProvider
     private static async Task<Document> FixAsync(
         Document document,
         Diagnostic diagnostic,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool addImport = true)
     {
         var root = await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
         if (root is null
@@ -83,7 +86,8 @@ public sealed class CountComparisonCodeFixProvider : CodeFixProvider
 
         // Keep the existing argument list: it is empty for Count(), and for the
         // predicate overload Count(predicate) it must become Any(predicate).
-        var renamedInvocation = invocation.WithExpression(newExpression);
+        var renamedInvocation = invocation.WithExpression(newExpression)
+            .WithAdditionalAnnotations(EntityFrameworkCoreImports.BindingCheck);
 
         ExpressionSyntax core = renamedInvocation.WithoutTrivia();
         // The old fix replaced the whole comparison and silently removed `await`.
@@ -92,7 +96,10 @@ public sealed class CountComparisonCodeFixProvider : CodeFixProvider
             .WithLeadingTrivia(binary!.GetLeadingTrivia())
             .WithTrailingTrivia(binary.GetTrailingTrivia());
 
-        return document.WithSyntaxRoot(root.ReplaceNode(binary, replacement));
+        var updated = document.WithSyntaxRoot(root.ReplaceNode(binary, replacement));
+        return addImport
+            ? await EntityFrameworkCoreImports.AddImportIfUnboundAsync(updated, cancellationToken).ConfigureAwait(false)
+            : updated;
     }
 
     private static bool TryFindBinary(

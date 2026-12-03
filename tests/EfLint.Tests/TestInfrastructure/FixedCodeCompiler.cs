@@ -18,12 +18,12 @@ internal static class FixedCodeCompiler
     private static readonly Lazy<Task<ImmutableArray<MetadataReference>>> References =
         new(() => EfLintTestResources.EfCore.ResolveAsync(LanguageNames.CSharp, CancellationToken.None));
 
-    public static async Task<ImmutableArray<Diagnostic>> GetErrorsAsync(string source)
+    public static async Task<ImmutableArray<Diagnostic>> GetErrorsAsync(params string[] sources)
     {
         var references = await References.Value.ConfigureAwait(false);
         var compilation = CSharpCompilation.Create(
             "EfLintFixedCodeVerification",
-            new[] { CSharpSyntaxTree.ParseText(source) },
+            sources.Select(source => CSharpSyntaxTree.ParseText(source)),
             references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 

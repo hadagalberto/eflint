@@ -23,7 +23,9 @@ public sealed class SyncOverAsyncCodeFixProvider : CodeFixProvider
     public override ImmutableArray<string> FixableDiagnosticIds =>
         ImmutableArray.Create(EfLintDiagnostics.SyncOverAsyncId);
 
-    public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
+    public override FixAllProvider GetFixAllProvider() => SequentialFixAllProvider.Create(
+        (document, diagnostic, cancellationToken) => FixAsync(document, diagnostic, cancellationToken, addImport: false),
+        EntityFrameworkCoreImports.AddImportIfUnboundAsync);
 
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)
     {
@@ -55,7 +57,8 @@ public sealed class SyncOverAsyncCodeFixProvider : CodeFixProvider
     private static async Task<Document> FixAsync(
         Document document,
         Diagnostic diagnostic,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool addImport = true)
     {
         var root = await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
         if (root is null)
@@ -87,7 +90,8 @@ public sealed class SyncOverAsyncCodeFixProvider : CodeFixProvider
         var wrapKeyValues = isFind && (isGenericFind || token is { Length: > 0 });
 
         var renamed = invocation.WithExpression(Rename(invocation.Expression, newName))
-            .WithArgumentList(BuildArguments(invocation, token, wrapKeyValues));
+            .WithArgumentList(BuildArguments(invocation, token, wrapKeyValues))
+            .WithAdditionalAnnotations(EntityFrameworkCoreImports.BindingCheck);
 
         var leading = invocation.GetLeadingTrivia();
         var trailing = invocation.GetTrailingTrivia();
@@ -97,7 +101,11 @@ public sealed class SyncOverAsyncCodeFixProvider : CodeFixProvider
             : awaitExpression;
         awaited = awaited.WithLeadingTrivia(leading).WithTrailingTrivia(trailing);
 
-        return document.WithSyntaxRoot(root.ReplaceNode(invocation, awaited));
+        // ToListAsync, CountAsync, ... are extension methods in Microsoft.EntityFrameworkCore.
+        var updated = document.WithSyntaxRoot(root.ReplaceNode(invocation, awaited));
+        return addImport
+            ? await EntityFrameworkCoreImports.AddImportIfUnboundAsync(updated, cancellationToken).ConfigureAwait(false)
+            : updated;
     }
 
     private static bool NeedsParentheses(InvocationExpressionSyntax invocation)

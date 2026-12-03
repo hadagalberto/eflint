@@ -21,7 +21,9 @@ public sealed class MultipleIncludesSplitQueryCodeFixProvider : CodeFixProvider
     public override ImmutableArray<string> FixableDiagnosticIds =>
         ImmutableArray.Create(EfLintDiagnostics.MultipleIncludesSplitQueryId);
 
-    public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
+    public override FixAllProvider GetFixAllProvider() => SequentialFixAllProvider.Create(
+        (document, diagnostic, cancellationToken) => FixAsync(document, diagnostic, cancellationToken, addImport: false),
+        EntityFrameworkCoreImports.AddImportIfUnboundAsync);
 
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)
     {
@@ -52,7 +54,8 @@ public sealed class MultipleIncludesSplitQueryCodeFixProvider : CodeFixProvider
     private static async Task<Document> FixAsync(
         Document document,
         Diagnostic diagnostic,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool addImport = true)
     {
         var root = await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
         var model = await document.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
@@ -80,9 +83,15 @@ public sealed class MultipleIncludesSplitQueryCodeFixProvider : CodeFixProvider
                 SyntaxFactory.IdentifierName("AsSplitQuery")),
             SyntaxFactory.ArgumentList())
             .WithLeadingTrivia(lastInclude.GetLeadingTrivia())
-            .WithTrailingTrivia(lastInclude.GetTrailingTrivia());
+            .WithTrailingTrivia(lastInclude.GetTrailingTrivia())
+            .WithAdditionalAnnotations(EntityFrameworkCoreImports.BindingCheck);
 
-        return document.WithSyntaxRoot(root.ReplaceNode(lastInclude, splitCall));
+        // AsSplitQuery lives in RelationalQueryableExtensions; a file that only imports
+        // EntityFrameworkQueryableExtensions statically (or calls Include qualified) lacks it.
+        var updated = document.WithSyntaxRoot(root.ReplaceNode(lastInclude, splitCall));
+        return addImport
+            ? await EntityFrameworkCoreImports.AddImportIfUnboundAsync(updated, cancellationToken).ConfigureAwait(false)
+            : updated;
     }
 
     /// <summary>

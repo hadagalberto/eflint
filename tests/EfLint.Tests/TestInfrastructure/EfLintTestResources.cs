@@ -83,6 +83,68 @@ internal static class EfLintTestResources
         where TCodeFix : CodeFixProvider, new()
         => RunCodeFixAsync<TAnalyzer, TCodeFix>(before, after, fixAll: true);
 
+    /// <summary>
+    /// Runs a code fix where <paramref name="model"/> lives in its own document (with the
+    /// EF Core using) and the code under test lives in a document without
+    /// <c>using Microsoft.EntityFrameworkCore;</c>, the usual shape of a repository class
+    /// that only has <c>System.Linq</c> in scope. Verifies LF and CRLF, then compiles the
+    /// fixed documents against the EF Core reference assemblies and requires zero errors.
+    /// </summary>
+    public static async Task RunCodeFixWithoutModelUsingAsync<TAnalyzer, TCodeFix>(
+        string model,
+        string before,
+        string after,
+        bool fixAll = false)
+        where TAnalyzer : DiagnosticAnalyzer, new()
+        where TCodeFix : CodeFixProvider, new()
+    {
+        foreach (var eol in LineEndings)
+        {
+            var test = new CSharpCodeFixTest<TAnalyzer, TCodeFix, DefaultVerifier>
+            {
+                ReferenceAssemblies = EfCore,
+            };
+
+            test.TestState.Sources.Add(("/0/Test0.cs", WithLineEndings(before, eol)));
+            test.TestState.Sources.Add(("/0/Model.cs", WithLineEndings(model, eol)));
+            test.FixedState.Sources.Add(("/0/Test0.cs", WithLineEndings(after, eol)));
+            test.FixedState.Sources.Add(("/0/Model.cs", WithLineEndings(model, eol)));
+
+            if (fixAll)
+            {
+                test.BatchFixedState.Sources.Add(("/0/Test0.cs", WithLineEndings(after, eol)));
+                test.BatchFixedState.Sources.Add(("/0/Model.cs", WithLineEndings(model, eol)));
+                test.CodeActionValidationMode = CodeActionValidationMode.None;
+                test.NumberOfFixAllIterations = 1;
+                test.NumberOfFixAllInDocumentIterations = 1;
+                test.NumberOfFixAllInProjectIterations = 1;
+                test.NumberOfIncrementalIterations = CountMarkups(before);
+            }
+
+            await test.RunAsync().ConfigureAwait(false);
+        }
+
+        var errors = await FixedCodeCompiler.GetErrorsAsync(after, model).ConfigureAwait(false);
+        if (!errors.IsEmpty)
+        {
+            throw new System.InvalidOperationException(
+                "Fixed code does not compile: " + string.Join(System.Environment.NewLine, errors));
+        }
+    }
+
+    private static int CountMarkups(string source)
+    {
+        var count = 0;
+        for (var index = source.IndexOf("{|EFL", System.StringComparison.Ordinal);
+             index >= 0;
+             index = source.IndexOf("{|EFL", index + 1, System.StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
     /// <summary>Converts every line ending in <paramref name="text"/> to <paramref name="eol"/>.</summary>
     public static string WithLineEndings(string text, string eol) =>
         text.Replace("\r\n", "\n").Replace("\n", eol);
