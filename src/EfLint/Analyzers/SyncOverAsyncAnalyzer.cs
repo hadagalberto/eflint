@@ -49,6 +49,22 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
         ["Find"] = "FindAsync",
     };
 
+    // Synchronous DatabaseFacade operations (instance methods and the relational
+    // extensions) and their asynchronous twins.
+    private static readonly IReadOnlyDictionary<string, string> DatabaseAsyncNames = new Dictionary<string, string>
+    {
+        ["ExecuteSqlRaw"] = "ExecuteSqlRawAsync",
+        ["ExecuteSql"] = "ExecuteSqlAsync",
+        ["ExecuteSqlInterpolated"] = "ExecuteSqlInterpolatedAsync",
+        ["EnsureCreated"] = "EnsureCreatedAsync",
+        ["EnsureDeleted"] = "EnsureDeletedAsync",
+        ["Migrate"] = "MigrateAsync",
+        ["BeginTransaction"] = "BeginTransactionAsync",
+        ["CommitTransaction"] = "CommitTransactionAsync",
+        ["RollbackTransaction"] = "RollbackTransactionAsync",
+        ["CanConnect"] = "CanConnectAsync",
+    };
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(EfLintDiagnostics.SyncOverAsync);
 
@@ -75,7 +91,16 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
     {
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod;
-        if (!AsyncNames.TryGetValue(method.Name, out var asyncName))
+        var isDatabaseMethod = IsDatabaseFacadeMethod(invocation, symbols);
+        string? asyncName;
+        if (isDatabaseMethod)
+        {
+            if (!DatabaseAsyncNames.TryGetValue(method.Name, out asyncName))
+            {
+                return;
+            }
+        }
+        else if (!AsyncNames.TryGetValue(method.Name, out asyncName))
         {
             return;
         }
@@ -92,7 +117,11 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
         var isContextMethod = (isFind || method.Name == "SaveChanges")
             && (symbols.IsDbContextType(method.ContainingType)
                 || (isFind && symbols.IsDbSetType(method.ContainingType)));
-        if (isContextMethod)
+        if (isDatabaseMethod)
+        {
+            // The receiver is a DatabaseFacade (checked by IsDatabaseFacadeMethod).
+        }
+        else if (isContextMethod)
         {
             var instanceType = invocation.Instance?.Type;
             if (!symbols.IsDbContextType(instanceType)
@@ -130,7 +159,11 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
             properties = properties.Add(EntityTypeProperty, method.TypeArguments[0].ToDisplayString());
         }
 
-        var token = EfOperationHelpers.FindCancellationTokenInScope(invocation, symbols);
+        // ExecuteSqlRaw(sql, a, b) becomes ExecuteSqlRawAsync(sql, params object[]): an
+        // appended token would bind as one more SQL parameter, so none is passed there.
+        var token = isDatabaseMethod && HasExpandedParamsArguments(invocation)
+            ? null
+            : EfOperationHelpers.FindCancellationTokenInScope(invocation, symbols);
         if (token is not null)
         {
             properties = properties.Add(CancellationTokenProperty, token.Name);
@@ -142,6 +175,57 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
             properties,
             method.Name,
             asyncName));
+    }
+
+    /// <summary>
+    /// True for an instance method of <c>DatabaseFacade</c> or a relational extension
+    /// whose receiver is one (<c>db.Database.ExecuteSqlRaw(...)</c>).
+    /// </summary>
+    private static bool IsDatabaseFacadeMethod(IInvocationOperation invocation, EfSymbols symbols)
+    {
+        if (symbols.DatabaseFacade is null)
+        {
+            return false;
+        }
+
+        var method = invocation.TargetMethod;
+        if (!method.IsExtensionMethod && invocation.Instance is not null)
+        {
+            return IsDatabaseFacade(method.ContainingType, symbols);
+        }
+
+        var reduced = method.ReducedFrom ?? method;
+        return reduced.IsExtensionMethod
+            && reduced.Parameters.Length > 0
+            && IsDatabaseFacade(reduced.Parameters[0].Type, symbols);
+    }
+
+    /// <summary>True when the call passes values through an expanded <c>params</c> array.</summary>
+    private static bool HasExpandedParamsArguments(IInvocationOperation invocation)
+    {
+        foreach (var argument in invocation.Arguments)
+        {
+            if (argument.ArgumentKind == ArgumentKind.ParamArray
+                && argument.Value is IArrayCreationOperation { Initializer.ElementValues.Length: > 0 })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsDatabaseFacade(ITypeSymbol? type, EfSymbols symbols)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(current, symbols.DatabaseFacade))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static Location GetNameLocation(IInvocationOperation invocation)

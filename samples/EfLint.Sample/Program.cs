@@ -175,6 +175,13 @@ public static class Program
         _ = context.Blogs.AsNoTracking().ToList();
     }
 
+    // EFL2001 — synchronous DatabaseFacade call inside an async method (P2-11).
+    public static async Task SyncDatabaseCall(BlogContext context)
+    {
+        await Task.CompletedTask;
+        context.Database.EnsureCreated();
+    }
+
     // EFL2002 — async EF call ignoring an in-scope CancellationToken.
     public static async Task MissingCancellationToken(BlogContext context, CancellationToken cancellationToken) =>
         await context.Blogs.AsNoTracking().ToListAsync();

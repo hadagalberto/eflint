@@ -204,4 +204,112 @@ public class SyncOverAsyncCodeFixTests
             }
             """);
     }
+
+    // P2-11: the fixed DatabaseFacade calls compile against EF Core 8 (the test harness
+    // compiles the fixed document and fails on any compiler error).
+    [Fact]
+    public async Task DatabaseFacadeExecuteSqlRaw_TokenInScope_PassesToken()
+    {
+        await EfLintTestResources.VerifyCodeFixAsync<SyncOverAsyncAnalyzer, SyncOverAsyncCodeFixProvider>(
+            """
+            public class Sample
+            {
+                public async Task<int> M(BlogContext db, CancellationToken ct)
+                {
+                    return db.Database.{|EFL2001:ExecuteSqlRaw|}("DELETE FROM Blogs");
+                }
+            }
+            """,
+            """
+            public class Sample
+            {
+                public async Task<int> M(BlogContext db, CancellationToken ct)
+                {
+                    return await db.Database.ExecuteSqlRawAsync("DELETE FROM Blogs", ct);
+                }
+            }
+            """);
+    }
+
+    // ExecuteSqlRawAsync(sql, params object[]) would take an appended token as one more
+    // SQL parameter, so the fix leaves the token out when parameters are passed inline.
+    [Fact]
+    public async Task DatabaseFacadeExecuteSqlRaw_WithParams_NoTokenAppended()
+    {
+        await EfLintTestResources.VerifyCodeFixAsync<SyncOverAsyncAnalyzer, SyncOverAsyncCodeFixProvider>(
+            """
+            public class Sample
+            {
+                public async Task<int> M(BlogContext db, CancellationToken ct)
+                {
+                    return db.Database.{|EFL2001:ExecuteSqlRaw|}("DELETE FROM Blogs WHERE Id = {0}", 1);
+                }
+            }
+            """,
+            """
+            public class Sample
+            {
+                public async Task<int> M(BlogContext db, CancellationToken ct)
+                {
+                    return await db.Database.ExecuteSqlRawAsync("DELETE FROM Blogs WHERE Id = {0}", 1);
+                }
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task EnsureCreatedAndMigrate_Fixed()
+    {
+        await EfLintTestResources.VerifyCodeFixAsync<SyncOverAsyncAnalyzer, SyncOverAsyncCodeFixProvider>(
+            """
+            public class Sample
+            {
+                public async Task M(BlogContext db, CancellationToken ct)
+                {
+                    db.Database.{|EFL2001:EnsureCreated|}();
+                    db.Database.{|EFL2001:Migrate|}();
+                    var ok = db.Database.{|EFL2001:CanConnect|}();
+                    var n = db.Database.{|EFL2001:ExecuteSql|}($"DELETE FROM Blogs WHERE Id = {1}");
+                }
+            }
+            """,
+            """
+            public class Sample
+            {
+                public async Task M(BlogContext db, CancellationToken ct)
+                {
+                    await db.Database.EnsureCreatedAsync(ct);
+                    await db.Database.MigrateAsync(ct);
+                    var ok = await db.Database.CanConnectAsync(ct);
+                    var n = await db.Database.ExecuteSqlAsync($"DELETE FROM Blogs WHERE Id = {1}", ct);
+                }
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task BeginTransaction_Fixed()
+    {
+        await EfLintTestResources.VerifyCodeFixAsync<SyncOverAsyncAnalyzer, SyncOverAsyncCodeFixProvider>(
+            """
+            public class Sample
+            {
+                public async Task M(BlogContext db)
+                {
+                    using var tx = db.Database.{|EFL2001:BeginTransaction|}();
+                    await tx.CommitAsync();
+                }
+            }
+            """,
+            """
+            public class Sample
+            {
+                public async Task M(BlogContext db)
+                {
+                    using var tx = await db.Database.BeginTransactionAsync();
+                    await tx.CommitAsync();
+                }
+            }
+            """);
+    }
 }
