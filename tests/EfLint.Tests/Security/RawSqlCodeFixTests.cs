@@ -107,6 +107,10 @@ public class RawSqlCodeFixTests
             """);
     }
 
+    // P1-1 review follow-up: this test is about the static call form and the added using.
+    // Its SQL used to be "SELECT {name}", which is no longer a proven value position (the
+    // hole may hold an expression or a column list), so no fix is offered for it any more;
+    // the hole now follows "=".
     [Fact]
     public async Task StaticCallWithoutUsing_AddsEntityFrameworkCoreUsing()
     {
@@ -127,7 +131,7 @@ public class RawSqlCodeFixTests
             {
                 public void M(BlogContext db, string name)
                 {
-                    Microsoft.EntityFrameworkCore.RelationalQueryableExtensions.FromSqlRaw(db.Blogs, {|EFL3001:$"SELECT {name}"|});
+                    Microsoft.EntityFrameworkCore.RelationalQueryableExtensions.FromSqlRaw(db.Blogs, {|EFL3001:$"SELECT * FROM Blogs WHERE Id = {name}"|});
                 }
             }
             """;
@@ -150,7 +154,7 @@ public class RawSqlCodeFixTests
             {
                 public void M(BlogContext db, string name)
                 {
-                    Microsoft.EntityFrameworkCore.RelationalQueryableExtensions.FromSql(db.Blogs, $"SELECT {name}");
+                    Microsoft.EntityFrameworkCore.RelationalQueryableExtensions.FromSql(db.Blogs, $"SELECT * FROM Blogs WHERE Id = {name}");
                 }
             }
             """;

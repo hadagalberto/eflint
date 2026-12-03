@@ -26,6 +26,10 @@ public sealed class RawSqlInjectionAnalyzer : DiagnosticAnalyzer
     internal const string IdentifierAdvice =
         "value is used as an identifier; validate it against an allow-list";
 
+    /// <summary>{0} is the FormattableString method name.</summary>
+    internal const string UnprovenPositionAdvice =
+        "use '{0}' with a FormattableString only if the value is a single SQL value; check column names, lists and SQL fragments against an allow-list";
+
     internal const string EfCoreAnalyzersVersionProperty = "build_property.EfLintEfCoreAnalyzersVersion";
 
     internal const string ReportBuiltInOverlapOption = "eflint.EFL3001.reportBuiltInOverlap";
@@ -101,9 +105,14 @@ public sealed class RawSqlInjectionAnalyzer : DiagnosticAnalyzer
         }
 
         // A value spliced into an identifier position (FROM {table}, ORDER BY {column})
-        // cannot be parameterized; the only safe remedy is an allow-list.
-        var usesIdentifier = RawSqlHelpers.TryGetSqlParts(sqlArgument.Value, out var parts)
-            && SqlHoleClassifier.HasIdentifierHole(SqlHoleClassifier.Classify(parts));
+        // cannot be parameterized; the only safe remedy is an allow-list. A hole in a
+        // position that is not proven to hold a value (WHERE {column} = 7, IN ({list}))
+        // gets advice that names both remedies, because the FormattableString overload
+        // alone would change such a query.
+        var kinds = RawSqlHelpers.TryGetSqlParts(sqlArgument.Value, out var parts)
+            ? SqlHoleClassifier.Classify(parts)
+            : ImmutableArray<SqlHoleKind>.Empty;
+        var usesIdentifier = SqlHoleClassifier.HasIdentifierHole(kinds);
 
         if (!usesIdentifier
             && IsReportedByEfCore(sqlArgument.Value, builtInMajorVersion)
@@ -113,7 +122,9 @@ public sealed class RawSqlInjectionAnalyzer : DiagnosticAnalyzer
         }
         var advice = usesIdentifier
             ? IdentifierAdvice
-            : $"use '{method.SafeName}' with a FormattableString instead";
+            : SqlHoleClassifier.HasUnknownHole(kinds)
+                ? string.Format(System.Globalization.CultureInfo.InvariantCulture, UnprovenPositionAdvice, method.SafeName)
+                : $"use '{method.SafeName}' with a FormattableString instead";
 
         context.ReportDiagnostic(Diagnostic.Create(
             EfLintDiagnostics.RawSqlInjection,

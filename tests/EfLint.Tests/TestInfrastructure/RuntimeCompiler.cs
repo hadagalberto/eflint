@@ -31,6 +31,31 @@ internal static class RuntimeCompiler
         where TAnalyzer : DiagnosticAnalyzer, new()
         where TFix : CodeFixProvider, new()
     {
+        var (document, diagnostics, actions) = await GetCodeActionsAsync<TAnalyzer, TFix>(source).ConfigureAwait(false);
+        if (diagnostics.Length != 1)
+        {
+            throw new InvalidOperationException($"Expected exactly one diagnostic, found {diagnostics.Length}.");
+        }
+
+        if (actions.Length != 1)
+        {
+            throw new InvalidOperationException($"Expected exactly one code action, found {actions.Length}.");
+        }
+
+        var operations = await actions[0].GetOperationsAsync(CancellationToken.None).ConfigureAwait(false);
+        var changed = operations.OfType<ApplyChangesOperation>().Single().ChangedSolution.GetDocument(document.Id)!;
+        return (await changed.GetTextAsync().ConfigureAwait(false)).ToString();
+    }
+
+    /// <summary>
+    /// Analyzes <paramref name="source"/> and returns every analyzer diagnostic together with
+    /// the code actions <typeparamref name="TFix"/> registers for the first one (none when
+    /// there is no diagnostic).
+    /// </summary>
+    public static async Task<(Document Document, ImmutableArray<Diagnostic> Diagnostics, ImmutableArray<CodeAction> Actions)> GetCodeActionsAsync<TAnalyzer, TFix>(string source)
+        where TAnalyzer : DiagnosticAnalyzer, new()
+        where TFix : CodeFixProvider, new()
+    {
         var projectId = ProjectId.CreateNewId("RuntimeFixProbe");
         var documentId = DocumentId.CreateNewId(projectId, "Probe.cs");
         var solution = new AdhocWorkspace().CurrentSolution
@@ -50,22 +75,15 @@ internal static class RuntimeCompiler
             .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new TAnalyzer()))
             .GetAnalyzerDiagnosticsAsync()
             .ConfigureAwait(false);
-        if (diagnostics.Length != 1)
-        {
-            throw new InvalidOperationException($"Expected exactly one diagnostic, found {diagnostics.Length}.");
-        }
 
         var actions = ImmutableArray.CreateBuilder<CodeAction>();
-        var context = new CodeFixContext(document, diagnostics[0], (action, _) => actions.Add(action), CancellationToken.None);
-        await new TFix().RegisterCodeFixesAsync(context).ConfigureAwait(false);
-        if (actions.Count != 1)
+        if (diagnostics.Length > 0)
         {
-            throw new InvalidOperationException($"Expected exactly one code action, found {actions.Count}.");
+            var context = new CodeFixContext(document, diagnostics[0], (action, _) => actions.Add(action), CancellationToken.None);
+            await new TFix().RegisterCodeFixesAsync(context).ConfigureAwait(false);
         }
 
-        var operations = await actions[0].GetOperationsAsync(CancellationToken.None).ConfigureAwait(false);
-        var changed = operations.OfType<ApplyChangesOperation>().Single().ChangedSolution.GetDocument(documentId)!;
-        return (await changed.GetTextAsync().ConfigureAwait(false)).ToString();
+        return (document, diagnostics, actions.ToImmutable());
     }
 
     /// <summary>Compiles <paramref name="source"/> with zero errors and loads it into the test process.</summary>

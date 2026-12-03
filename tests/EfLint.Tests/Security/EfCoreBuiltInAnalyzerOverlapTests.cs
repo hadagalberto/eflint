@@ -40,6 +40,12 @@ public class EfCoreBuiltInAnalyzerOverlapTests
             "db.Blogs.FromSqlRaw(string.Format(\"SELECT * FROM Blogs WHERE Name = '{0}'\", name))",
             "db.Blogs.FromSqlRaw(string.Concat(\"SELECT * FROM Blogs WHERE Name = '\", name, \"'\"))",
             "db.Blogs.FromSqlRaw(flag ? $\"SELECT * FROM Blogs WHERE Name = {name}\" : \"SELECT * FROM Blogs\")",
+
+            // P1-1 review follow-up: holes not proven to hold a value (a column name, a CSV
+            // list) get no EfLint fix; they must still get exactly one warning.
+            "db.Blogs.FromSqlRaw($\"SELECT * FROM Blogs WHERE {name} = 7\")",
+            "db.Blogs.FromSqlRaw(\"SELECT * FROM Blogs WHERE Id IN (\" + name + \")\")",
+            "db.Blogs.FromSqlRaw(string.Format(\"SELECT * FROM Blogs WHERE 1=1 AND {0} > 5\", name))",
         };
 
         // EF Core 10's analyzer needs a newer Roslyn than this test project loads; the

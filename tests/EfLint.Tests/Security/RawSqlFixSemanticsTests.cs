@@ -77,12 +77,49 @@ public class RawSqlFixSemanticsTests
         await AssertNoFixAsync(statement, expectIdentifierMessage: true);
     }
 
+    // P1-1 review follow-up: a hole is a value only in a position that can hold nothing
+    // else. Elsewhere it may be a column name (WHERE {col} = 7 compares the string 'Views'
+    // with 7 once parameterized), a comma-separated list (IN ({csv}) becomes one string)
+    // or an expression, so the fix is withheld and the message names both remedies.
+    // "SELECT {x} without FROM" used to be in HoleInValuePosition_FixStillOffered; the hole
+    // there may hold an expression or several columns, so it moved here.
+    [Theory]
+    [InlineData("WHERE {col} = 7", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE {x} = 7\");")]
+    [InlineData("AND {col} > 5", "db.Posts.FromSqlRaw(\"SELECT * FROM Posts WHERE 1=1 AND \" + x + \" > 5\");")]
+    [InlineData("IN ({csv})", "db.Posts.FromSqlRaw(\"SELECT * FROM Posts WHERE Id IN (\" + x + \")\");")]
+    [InlineData("VALUES ({row})", "db.Database.ExecuteSqlRaw($\"INSERT INTO Posts (Id) VALUES ({x})\");")]
+    [InlineData("SET {col} = 0", "db.Database.ExecuteSqlRaw($\"UPDATE Posts SET {x} = 0\");")]
+    [InlineData("function argument", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE Views = COALESCE({x}, 0)\");")]
+    [InlineData("glued to a digit", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE Views = 1{x}\");")]
+    [InlineData("function name", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE Views = {x}(Id)\");")]
+    [InlineData("SELECT {x} without FROM", "db.Database.SqlQueryRaw<string>($\"SELECT {x} AS Value\");")]
+    [InlineData("value and unproven hole together", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE Id = {id} AND {x} > 5\");")]
+    public async Task HoleInUnprovenPosition_DiagnosticKept_NoCodeFix_BothRemediesMessage(string shape, string statement)
+    {
+        _ = shape;
+        var source = Model + "    public void M(BlogContext db, string x, int id)\n    {\n        " + statement + "\n    }\n}\n";
+        var (document, diagnostics) = await CodeFixProbe.AnalyzeAsync(source, new RawSqlInjectionAnalyzer());
+
+        var diagnostic = Assert.Single(diagnostics);
+        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("only if the value is a single SQL value; check column names, lists and SQL fragments against an allow-list", message);
+        Assert.DoesNotContain(RawSqlInjectionAnalyzer.IdentifierAdvice, message);
+        Assert.Empty(await CodeFixProbe.GetActionsAsync<RawSqlToFormattableStringCodeFixProvider>(document, diagnostic));
+        Assert.Empty(await CodeFixProbe.GetCompilerErrorsAsync(document));
+    }
+
     [Theory]
     [InlineData("WHERE Id = {id}", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE Id = {id}\");")]
     [InlineData("WHERE Title = '{x}'", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE Title = '{x}'\");")]
-    [InlineData("SELECT {x} without FROM", "db.Database.SqlQueryRaw<string>($\"SELECT {x} AS Value\");")]
     [InlineData("IN subquery value", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE Id IN (SELECT Id FROM Posts WHERE Title = {x})\");")]
     [InlineData("hole on the line after a comment", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts -- by id\\nWHERE Id = {id}\");")]
+    [InlineData("Views > {n}", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE Views > {id}\");")]
+    [InlineData("Title LIKE {x}", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE Title LIKE {x}\");")]
+    [InlineData("BETWEEN {a} AND {b}", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE Views BETWEEN {id} AND {id}\");")]
+    [InlineData("LIMIT {n} OFFSET {n}", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts ORDER BY Id LIMIT {id} OFFSET {id}\");")]
+    [InlineData("IN ({a}, {b})", "db.Posts.FromSqlRaw($\"SELECT * FROM Posts WHERE Id IN ({id}, {id})\");")]
+    [InlineData("VALUES ({a}, {b})", "db.Database.ExecuteSqlRaw($\"INSERT INTO Posts (Id, Title) VALUES ({id}, {x})\");")]
+    [InlineData("SET Views = {n}", "db.Database.ExecuteSqlRaw($\"UPDATE Posts SET Views = {id} WHERE Id = 1\");")]
     public async Task HoleInValuePosition_FixStillOffered(string shape, string statement)
     {
         _ = shape;

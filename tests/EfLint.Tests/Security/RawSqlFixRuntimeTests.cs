@@ -159,6 +159,149 @@ public class RawSqlFixRuntimeTests
         }
     }
 
+    /// <summary>
+    /// P1-1 review follow-up: every unquoted shape the fix is offered on, written both as an
+    /// interpolated string and as a concatenation. <c>HOLE</c> marks the value. The fixed code
+    /// must be exactly the hand-written <c>FromSql</c> call and return the same rows as the
+    /// original. Expected rows from the seed (Id/Views: 1/7, 2/3, 3/1):
+    /// <list type="bullet">
+    /// <item><c>Views &gt; 2</c>: 7 and 3, ids 1, 2. <c>Views &lt;= 3</c>: 3 and 1, ids 2, 3.
+    /// <c>Views &lt;&gt; 3</c>: ids 1, 3.</item>
+    /// <item><c>Views LIKE 7</c>: SQLite compares the text of both operands, so only Views 7
+    /// (id 1) matches.</item>
+    /// <item><c>Views BETWEEN 1 AND 5</c>: 3 and 1, ids 2, 3. <c>BETWEEN 2 AND 7</c>: 7 and 3,
+    /// ids 1, 2.</item>
+    /// <item><c>Id IN (1, 3)</c>: ids 1, 3. <c>Id IN (1, 2)</c>: ids 1, 2.</item>
+    /// <item><c>ORDER BY Id LIMIT 2</c>: the first two ids, 1, 2.
+    /// <c>LIMIT 1 OFFSET 1</c>: the second id, 2.</item>
+    /// </list>
+    /// </summary>
+    [Theory]
+    [InlineData("SELECT * FROM Posts WHERE Views > HOLE", 2, new[] { 1, 2 }, false)]
+    [InlineData("SELECT * FROM Posts WHERE Views > HOLE", 2, new[] { 1, 2 }, true)]
+    [InlineData("SELECT * FROM Posts WHERE Views <= HOLE", 3, new[] { 2, 3 }, false)]
+    [InlineData("SELECT * FROM Posts WHERE Views <= HOLE", 3, new[] { 2, 3 }, true)]
+    [InlineData("SELECT * FROM Posts WHERE Views <> HOLE", 3, new[] { 1, 3 }, false)]
+    [InlineData("SELECT * FROM Posts WHERE Views <> HOLE", 3, new[] { 1, 3 }, true)]
+    [InlineData("SELECT * FROM Posts WHERE Views LIKE HOLE", 7, new[] { 1 }, false)]
+    [InlineData("SELECT * FROM Posts WHERE Views LIKE HOLE", 7, new[] { 1 }, true)]
+    [InlineData("SELECT * FROM Posts WHERE Views BETWEEN HOLE AND 5", 1, new[] { 2, 3 }, false)]
+    [InlineData("SELECT * FROM Posts WHERE Views BETWEEN HOLE AND 5", 1, new[] { 2, 3 }, true)]
+    [InlineData("SELECT * FROM Posts WHERE Views BETWEEN 2 AND HOLE", 7, new[] { 1, 2 }, false)]
+    [InlineData("SELECT * FROM Posts WHERE Views BETWEEN 2 AND HOLE", 7, new[] { 1, 2 }, true)]
+    [InlineData("SELECT * FROM Posts WHERE Id IN (HOLE, 3)", 1, new[] { 1, 3 }, false)]
+    [InlineData("SELECT * FROM Posts WHERE Id IN (HOLE, 3)", 1, new[] { 1, 3 }, true)]
+    [InlineData("SELECT * FROM Posts WHERE Id IN (1, HOLE)", 2, new[] { 1, 2 }, false)]
+    [InlineData("SELECT * FROM Posts WHERE Id IN (1, HOLE)", 2, new[] { 1, 2 }, true)]
+    [InlineData("SELECT * FROM Posts ORDER BY Id LIMIT HOLE", 2, new[] { 1, 2 }, false)]
+    [InlineData("SELECT * FROM Posts ORDER BY Id LIMIT HOLE", 2, new[] { 1, 2 }, true)]
+    [InlineData("SELECT * FROM Posts ORDER BY Id LIMIT 1 OFFSET HOLE", 1, new[] { 2 }, false)]
+    [InlineData("SELECT * FROM Posts ORDER BY Id LIMIT 1 OFFSET HOLE", 1, new[] { 2 }, true)]
+    public async Task ProvenValuePosition_FixOffered_FixedQueryReturnsSameRows(string sql, int value, int[] expected, bool concatenation)
+    {
+        var original = Model + QueryProbe(concatenation ? RawConcatenation(sql) : RawInterpolation(sql), "int");
+        var fixedSource = await RuntimeCompiler.ApplySingleFixAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(original);
+        Assert.Contains("db.Posts." + SafeInterpolation(sql) + ".Select", fixedSource);
+
+        using var connection = OpenSeededConnection();
+        Assert.Equal(expected, Run<List<int>>(original, connection, value));
+        Assert.Equal(expected, Run<List<int>>(fixedSource, connection, value));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ValuesListItem_FixOffered_FixedCommandInsertsSameRow(bool concatenation)
+    {
+        // Both versions insert one row (Id 4, Views 5); the seed has no Id 4.
+        const string sql = "INSERT INTO Posts (Id, Title, Views) VALUES (HOLE, 'new', 5)";
+        var call = concatenation ? RawConcatenation(sql) : RawInterpolation(sql);
+        var original = Model + $$"""
+            public static class Probe
+            {
+                public static int Run(SqliteConnection connection, int value)
+                {
+                    using var db = new PostContext(new DbContextOptionsBuilder<PostContext>().UseSqlite(connection).Options);
+                    return db.Database.{{call.Replace("FromSqlRaw", "ExecuteSqlRaw")}};
+                }
+            }
+            """;
+
+        var fixedSource = await RuntimeCompiler.ApplySingleFixAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(original);
+        Assert.Contains("db.Database." + SafeInterpolation(sql).Replace("FromSql", "ExecuteSql") + ";", fixedSource);
+
+        foreach (var source in new[] { original, fixedSource })
+        {
+            using var connection = OpenSeededConnection();
+            Assert.Equal(1, Run<int>(source, connection, 4));
+            Assert.Equal(5, ReadViews(connection, 4));
+        }
+    }
+
+    /// <summary>
+    /// P1-1 review follow-up: the three shapes from the review, in which the hole holds a
+    /// column name or a comma-separated list. EFL3001 still reports them but offers no fix.
+    /// SQLite is the oracle for why: the hand-written <c>FromSql</c> version (what the old fix
+    /// produced) returns different rows. Seed Id/Views: 1/7, 2/3, 3/1.
+    /// <list type="bullet">
+    /// <item><c>AND Views &gt; 5</c>: only Views 7, id 1. Parameterized, the text 'Views' is
+    /// compared with 5, and in SQLite every TEXT value sorts after every INTEGER
+    /// (datatype3 §4.1), so all ids 1, 2, 3 match.</item>
+    /// <item><c>Id IN (1,3)</c>: ids 1, 3. Parameterized, the single text '1,3' cannot take
+    /// the column's INTEGER affinity and equals no id.</item>
+    /// <item><c>Views = 7</c>: id 1. Parameterized, the text 'Views' never equals 7.</item>
+    /// </list>
+    /// </summary>
+    [Theory]
+    [InlineData("SELECT * FROM Posts WHERE 1=1 AND HOLE > 5", "Views", new[] { 1 }, new[] { 1, 2, 3 }, false)]
+    [InlineData("SELECT * FROM Posts WHERE 1=1 AND HOLE > 5", "Views", new[] { 1 }, new[] { 1, 2, 3 }, true)]
+    [InlineData("SELECT * FROM Posts WHERE Id IN (HOLE)", "1,3", new[] { 1, 3 }, new int[0], false)]
+    [InlineData("SELECT * FROM Posts WHERE Id IN (HOLE)", "1,3", new[] { 1, 3 }, new int[0], true)]
+    [InlineData("SELECT * FROM Posts WHERE HOLE = 7", "Views", new[] { 1 }, new int[0], false)]
+    [InlineData("SELECT * FROM Posts WHERE HOLE = 7", "Views", new[] { 1 }, new int[0], true)]
+    public async Task UnprovenPosition_NoFix_ParameterizingWouldChangeRows(
+        string sql,
+        string value,
+        int[] expected,
+        int[] parameterized,
+        bool concatenation)
+    {
+        var original = Model + QueryProbe(concatenation ? RawConcatenation(sql) : RawInterpolation(sql), "string");
+        var (_, diagnostics, actions) = await RuntimeCompiler.GetCodeActionsAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(original);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("EFL3001", diagnostic.Id);
+        Assert.Contains("only if the value is a single SQL value", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Empty(actions);
+
+        using var connection = OpenSeededConnection();
+        Assert.Equal(expected, Run<List<int>>(original, connection, value));
+        Assert.Equal(parameterized, Run<List<int>>(Model + QueryProbe(SafeInterpolation(sql), "string"), connection, value));
+    }
+
+    private static string QueryProbe(string call, string valueType) => $$"""
+        public static class Probe
+        {
+            public static List<int> Run(SqliteConnection connection, {{valueType}} value)
+            {
+                using var db = new PostContext(new DbContextOptionsBuilder<PostContext>().UseSqlite(connection).Options);
+                return db.Posts.{{call}}.Select(p => p.Id).OrderBy(id => id).ToList();
+            }
+        }
+        """;
+
+    private static string RawInterpolation(string sql) => "FromSqlRaw($\"" + sql.Replace("HOLE", "{value}") + "\")";
+
+    private static string SafeInterpolation(string sql) => "FromSql($\"" + sql.Replace("HOLE", "{value}") + "\")";
+
+    private static string RawConcatenation(string sql)
+    {
+        var index = sql.IndexOf("HOLE", StringComparison.Ordinal);
+        var prefix = sql.Substring(0, index);
+        var suffix = sql.Substring(index + "HOLE".Length);
+        return "FromSqlRaw(\"" + prefix + "\" + value" + (suffix.Length > 0 ? " + \"" + suffix + "\"" : string.Empty) + ")";
+    }
+
     private static T Run<T>(string source, SqliteConnection connection, object argument)
     {
         var assembly = RuntimeCompiler.CompileAndLoad(source);

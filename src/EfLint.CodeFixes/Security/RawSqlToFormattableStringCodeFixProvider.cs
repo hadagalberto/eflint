@@ -283,10 +283,13 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
 
     /// <summary>
     /// Classifies every hole with <see cref="SqlHoleClassifier"/>. The fix is offered only
-    /// when every hole is a plain value, or every hole is exactly wrapped by one quote pair
-    /// (those quotes are then removed). A hole inside a longer literal, in an identifier
-    /// position or in a comment cannot become a parameter without changing the query, so
-    /// the diagnostic stays and no fix is registered.
+    /// when every hole is in a proven value position (after a comparison operator or
+    /// <c>LIKE</c>, a <c>BETWEEN</c> bound, <c>LIMIT</c>/<c>OFFSET</c>, one item of a
+    /// multi-item list), or every hole is exactly wrapped by one quote pair (those quotes
+    /// are then removed). A hole inside a longer literal, in an identifier position, in a
+    /// comment or in any position not proven to hold a value (<c>WHERE {column} = 7</c>,
+    /// <c>IN ({list})</c>) could change the query as a parameter, so the diagnostic stays
+    /// and no fix is registered.
     /// </summary>
     private static bool TryPlanQuoteRemoval(List<SqlSegment> segments)
     {

@@ -8,7 +8,12 @@ namespace EfLint.Infrastructure;
 /// <summary>Where an interpolation hole (or concatenated value) sits inside the SQL text.</summary>
 internal enum SqlHoleKind
 {
-    /// <summary>A plain value position: <c>WHERE Id = {id}</c>. Parameterizing is safe.</summary>
+    /// <summary>
+    /// A position that can only hold one SQL value: right after a comparison operator or
+    /// <c>LIKE</c> (<c>WHERE Id = {id}</c>), a <c>BETWEEN</c> bound, <c>LIMIT</c>/<c>OFFSET</c>,
+    /// or one item of a <c>VALUES</c>/<c>IN</c> list that has at least two items.
+    /// Parameterizing keeps the meaning of the query.
+    /// </summary>
     Value,
 
     /// <summary>
@@ -32,6 +37,15 @@ internal enum SqlHoleKind
 
     /// <summary>The hole is inside a <c>--</c> or <c>/* */</c> comment.</summary>
     Comment,
+
+    /// <summary>
+    /// The hole is plain SQL text, but nothing around it proves that it holds one value:
+    /// <c>WHERE {column} = 7</c>, <c>AND {column} &gt; 5</c>, a whole <c>IN ({list})</c>,
+    /// <c>COALESCE({x}, 0)</c>, <c>SELECT {expression}</c>. It may hold a column name, a
+    /// comma-separated list or a SQL fragment, which a parameter would turn into a string
+    /// value. This is the default for every hole that matches no value rule.
+    /// </summary>
+    Unknown,
 }
 
 /// <summary>
@@ -67,6 +81,24 @@ internal static class SqlHoleClassifier
     private static readonly Regex ComparisonBefore = new(
         @"(?:=|<>|!=|<|>|\bLIKE)\s*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // x BETWEEN {low} AND {high}: both bounds are values.
+    private static readonly Regex BetweenBoundBefore = new(
+        @"\bBETWEEN(?:\s+(?:" + ListItem + @")\s+AND)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex LimitOrOffsetBefore = new(
+        @"\b(?:LIMIT|OFFSET)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // IN ( / VALUES ( followed by the items already written. Earlier rows of a multi-row
+    // VALUES list are skipped: VALUES (1, 2), ({a}, {b}).
+    private static readonly Regex ListItemBefore = new(
+        @"\b(?:IN|VALUES)\s*(?:\([^()]*\)\s*,\s*)*\(\s*(?<items>(?:" + ListItem + @"\s*,\s*)*)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // A literal, a name, a number or another hole (written as @p).
+    private const string ListItem = @"(?:@p|-?[\w.]+|'(?:[^']|'')*')";
 
     private const string IdentifierItem = @"(?:[\w.]+|\[[^\]]*\]|""[^""]*""|`[^`]*`|@p)";
 
@@ -229,6 +261,20 @@ internal static class SqlHoleClassifier
         return false;
     }
 
+    /// <summary>True when at least one hole is in a position not proven to hold a value.</summary>
+    public static bool HasUnknownHole(ImmutableArray<SqlHoleKind> kinds)
+    {
+        foreach (var kind in kinds)
+        {
+            if (kind == SqlHoleKind.Unknown)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static SqlHoleKind ClassifyUnquotedHole(string sql, int index)
     {
         // A quote touching the hole from outside a literal ('' before or after) is an
@@ -255,8 +301,51 @@ internal static class SqlHoleClassifier
             return SqlHoleKind.Identifier;
         }
 
-        return SqlHoleKind.Value;
+        // The hole must be a token of its own: "= x{n}", "= {n}0", "= {a}{b}" and
+        // "= {f}(Id)" build one token out of the hole and its neighbour.
+        if ((index > 0 && IsGluedBefore(sql[index - 1]))
+            || (index + 1 < sql.Length && IsGluedAfter(sql[index + 1])))
+        {
+            return SqlHoleKind.Unknown;
+        }
+
+        return IsProvenValuePosition(before, after) ? SqlHoleKind.Value : SqlHoleKind.Unknown;
     }
+
+    /// <summary>
+    /// The positions in which a well-formed query can only have a single value, so a
+    /// parameter there means what the inlined text meant. Every other position (after
+    /// <c>WHERE</c>/<c>AND</c>/<c>OR</c>/<c>SET</c>, inside a function call, a whole
+    /// parenthesized list, a <c>SELECT</c> list) may hold a column name, a list or a SQL
+    /// fragment and is left to the caller.
+    /// </summary>
+    private static bool IsProvenValuePosition(string before, string after)
+    {
+        if (ComparisonBefore.IsMatch(before)
+            || BetweenBoundBefore.IsMatch(before)
+            || LimitOrOffsetBefore.IsMatch(before))
+        {
+            return true;
+        }
+
+        // One item of IN (...) / VALUES (...): the list must already have another item, so a
+        // single hole that fills the whole list ("IN ({csv})") is not taken for a value.
+        var list = ListItemBefore.Match(before);
+        if (list.Success)
+        {
+            var hasItemBefore = list.Groups["items"].Length > 0;
+            return after.StartsWith(",", System.StringComparison.Ordinal)
+                || (hasItemBefore && after.StartsWith(")", System.StringComparison.Ordinal));
+        }
+
+        return false;
+    }
+
+    private static bool IsGluedBefore(char c) =>
+        char.IsLetterOrDigit(c) || c == '_' || c == '@' || c == '$' || c == ':' || c == '?' || c == HoleMarker;
+
+    private static bool IsGluedAfter(char c) =>
+        char.IsLetterOrDigit(c) || c == '_' || c == '@' || c == '$' || c == '(' || c == '[' || c == HoleMarker;
 
     private static SqlHoleKind ClassifyQuotedHole(string sql, int index, int literalStart, char quote)
     {

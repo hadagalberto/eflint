@@ -30,6 +30,13 @@ All notable changes to this project are documented in this file.
 - EFL3001 code fix: never converts holes inside string literals, comments or identifier
   positions (`FROM {table}`, `ORDER BY {column}`, `"{column}"`), which changed query results or
   produced invalid SQL. Identifier holes get allow-list advice instead.
+- EFL3001 code fix (review follow-up to the item above): a hole is converted only in a proven
+  value position (after a comparison operator or `LIKE`, a `BETWEEN` bound, `LIMIT`/`OFFSET`,
+  one item of an `IN`/`VALUES` list with other items). Every other hole, such as
+  `WHERE 1=1 AND {column} > 5`, `WHERE Id IN ({csv})` or `WHERE {column} = 7`, still gets the
+  diagnostic but no fix: the old fix turned the column name or list into a single string
+  parameter, changed the returned rows and left no warning behind. The message for these holes
+  names both remedies (a parameter for a single value, an allow-list otherwise).
 - Code fixes for EFL1002, EFL1003, EFL1010 and EFL2001 add `using Microsoft.EntityFrameworkCore;`
   when the new method does not bind without it, once per document, also in Fix All.
 - EFL2001/EFL2002 no longer enumerate every symbol in scope per diagnostic; analyzer cost on a
