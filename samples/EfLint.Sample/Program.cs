@@ -79,9 +79,19 @@ public static class Program
     public static bool CountComparison(BlogContext context) =>
         context.Blogs.AsNoTracking().Count() > 0;
 
-    // EFL1003 — read-only query without AsNoTracking().
-    public static List<Blog> MissingAsNoTracking(BlogContext context) =>
-        context.Blogs.ToList();
+    // EFL1003 — read-only query without AsNoTracking(). The entities never leave the
+    // method (only their names are read), so tracking them is pure overhead.
+    public static int MissingAsNoTracking(BlogContext context)
+    {
+        var blogs = context.Blogs.ToList();
+        var length = 0;
+        foreach (var blog in blogs)
+        {
+            length += blog.Name.Length;
+        }
+
+        return length;
+    }
 
     // EFL1004 — navigation accessed per item without being included.
     public static int NavigationInLoop(BlogContext context)

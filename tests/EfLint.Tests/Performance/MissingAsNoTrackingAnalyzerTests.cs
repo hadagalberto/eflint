@@ -432,6 +432,242 @@ public class MissingAsNoTrackingAnalyzerTests
             """);
     }
 
+    // P1-2: awaiting the materialization must not hide the escape through the local.
+    [Fact]
+    public async Task AwaitedLocalReturned_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public async Task<List<Blog>> M(BlogContext db)
+                {
+                    var blogs = await db.Blogs.ToListAsync();
+                    return blogs;
+                }
+            }
+            """);
+    }
+
+    // P1-2: an awaited query whose entities are only read still reports.
+    [Fact]
+    public async Task AwaitedLocalReadOnly_Reports()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public async Task<int> M(BlogContext db)
+                {
+                    var blogs = await db.Blogs.{|EFL1003:ToListAsync|}();
+                    var total = 0;
+                    foreach (var blog in blogs)
+                    {
+                        total += blog.Name.Length;
+                    }
+
+                    return total;
+                }
+            }
+            """);
+    }
+
+    // P1-2: an out parameter hands the entity to the caller.
+    [Fact]
+    public async Task AssignedToOutParameter_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public bool M(BlogContext db, out Blog? blog)
+                {
+                    blog = db.Blogs.FirstOrDefault(b => b.Id == 1);
+                    return blog is not null;
+                }
+            }
+            """);
+    }
+
+    // P1-2: a tuple (or any shape the analysis does not model) is treated as an escape.
+    [Fact]
+    public async Task TupleReturned_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public (Blog? Blog, int Count) M(BlogContext db)
+                {
+                    var blog = db.Blogs.FirstOrDefault();
+                    return (blog, 1);
+                }
+            }
+            """);
+    }
+
+    // P1-2: returning an element of the materialized list returns a tracked entity.
+    [Fact]
+    public async Task IndexerElementReturned_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public Blog M(BlogContext db)
+                {
+                    var blogs = db.Blogs.ToList();
+                    return blogs[0];
+                }
+            }
+            """);
+    }
+
+    // P1-2: writing through an element is a modification the caller may save.
+    [Fact]
+    public async Task IndexerElementMutated_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public void M(BlogContext db)
+                {
+                    var blogs = db.Blogs.ToList();
+                    blogs[0].Name = "renamed";
+                }
+            }
+            """);
+    }
+
+    // P1-2: a loop variable stored into a field escapes.
+    [Fact]
+    public async Task LoopVariableStoredInField_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                private readonly List<Blog> _seen = new();
+
+                public void M(BlogContext db)
+                {
+                    foreach (var blog in db.Blogs.ToList())
+                    {
+                        _seen.Add(blog);
+                    }
+                }
+            }
+            """);
+    }
+
+    // P1-2: a lambda that captures the entity and is returned lets it escape.
+    [Fact]
+    public async Task CapturedByReturnedLambda_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public Func<Blog> M(BlogContext db)
+                {
+                    var blog = db.Blogs.First(b => b.Id == 1);
+                    return () => blog;
+                }
+            }
+            """);
+    }
+
+    // P1-2: a method of the entity itself may change its state.
+    [Fact]
+    public async Task EntityInstanceMethodCalled_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Article
+            {
+                public int Id { get; set; }
+                public int Views { get; set; }
+                public void Touch() => Views++;
+            }
+
+            public class ArticleContext : DbContext
+            {
+                public DbSet<Article> Articles => Set<Article>();
+            }
+
+            public class Sample
+            {
+                public void M(ArticleContext db)
+                {
+                    var article = db.Articles.First(a => a.Id == 1);
+                    article.Touch();
+                }
+            }
+            """);
+    }
+
+    // P1-2: LINQ-to-Objects over the materialized list only reads the entities; the
+    // derived string list cannot carry an entity, so the query is still reported.
+    [Fact]
+    public async Task LinqToObjectsOverReadOnlyLocal_Reports()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public int M(BlogContext db)
+                {
+                    var blogs = db.Blogs.{|EFL1003:ToList|}();
+                    var names = blogs.Where(b => b.Id > 0).Select(b => b.Name).ToList();
+                    return names.Count;
+                }
+            }
+            """);
+    }
+
+    // P1-2: LINQ-to-Objects that returns the entities themselves escapes.
+    [Fact]
+    public async Task LinqToObjectsReturnsEntities_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public List<Blog> M(BlogContext db)
+                {
+                    var blogs = db.Blogs.ToList();
+                    return blogs.Where(b => b.Id > 0).ToList();
+                }
+            }
+            """);
+    }
+
+    // P1-2: null-conditional reads are read-only.
+    [Fact]
+    public async Task ConditionalAccessRead_Reports()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public int M(BlogContext db)
+                {
+                    var blog = db.Blogs.{|EFL1003:FirstOrDefault|}(b => b.Id == 1);
+                    return blog?.Name.Length ?? 0;
+                }
+            }
+            """);
+    }
+
+    // P1-2 decision: a projection to a non-entity type is never tracked by EF Core
+    // ("If the result set doesn't contain any entity types, then no tracking is done",
+    // learn.microsoft.com/ef/core/querying/tracking), so AsNoTracking would change
+    // nothing. Such projections are not reported whether or not they are returned.
+    [Fact]
+    public async Task ProjectionReturned_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public record BlogDto(string Name);
+
+            public class Sample
+            {
+                public List<BlogDto> M(BlogContext db)
+                {
+                    return db.Blogs.Select(b => new BlogDto(b.Name)).ToList();
+                }
+            }
+            """);
+    }
+
     private static Task VerifyAsync(string code) =>
         EfLintTestResources.VerifyAnalyzerAsync<MissingAsNoTrackingAnalyzer>(code);
 }
