@@ -4,6 +4,48 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed (2026-12 improvement pass, see docs/IMPROVEMENTS-2026-12.md)
+
+- EFL3001 no longer reports an interpolated string (EF Core 8+) or a concatenation (EF Core 10+)
+  passed directly to a raw SQL method when EF Core's own analyzer (EF1002/EF1003) is part of the
+  build; the package targets detect it. If your project suppresses EF1002/EF1003 (for example
+  with `NoWarn`), those lines now get no warning at all: set
+  `eflint.EFL3001.reportBuiltInOverlap = true` to keep EFL3001 on them.
+- EFL1005 follows EF Core's `FirstWithoutOrderByAndFilterWarning`: filtered
+  `First`/`FirstOrDefault` calls are no longer reported (opt in with
+  `eflint.EFL1005.includeFiltered = true`). It now covers `FirstAsync`, `FirstOrDefaultAsync`,
+  and `Last`/`LastOrDefault` with their async variants, which EF Core cannot translate without
+  an ordering.
+- EFL1004 reports the navigation form only when the navigation can lazy-load (Proxies referenced
+  and a virtual navigation, or an `ILazyLoader`/`Action<object, string>` injected into the
+  entity).
+- EFL2003 reports a user method only when its receiver or arguments use the query row.
+- EFL1003 uses a conservative escape analysis: anything that may leave the method, be mutated or
+  be stored is treated as tracked-on-purpose and not reported.
+- The analyzers target Roslyn 4.8, so they load on every .NET 8 SDK from 8.0.100.
+- README install instructions build the package from source (it is not on NuGet.org yet).
+
+### Fixed (2026-12 improvement pass)
+
+- EFL3001 code fix: never converts holes inside string literals, comments or identifier
+  positions (`FROM {table}`, `ORDER BY {column}`, `"{column}"`), which changed query results or
+  produced invalid SQL. Identifier holes get allow-list advice instead.
+- Code fixes for EFL1002, EFL1003, EFL1010 and EFL2001 add `using Microsoft.EntityFrameworkCore;`
+  when the new method does not bind without it, once per document, also in Fix All.
+- EFL2001/EFL2002 no longer enumerate every symbol in scope per diagnostic; analyzer cost on a
+  4,000-method project dropped from about 3.7 s to under 1 s for the slowest rule.
+- `EfLintEnabled=false` now really removes the analyzers (the old property set an unused
+  constant).
+- EFL1004 follows materialized locals (including `await ...ToListAsync()`) and `for` loops that
+  index them.
+
+### Added (2026-12 improvement pass)
+
+- Package metadata: icon, project URL, release notes; `VersionSuffix` support; a manual-only
+  release workflow that never publishes on push.
+- Tests that compile fixed code and run it against SQLite in memory, run EF Core's own analyzer
+  next to EfLint, and build real consumer projects from the packed package.
+
 ### Fixed
 
 - Maintainer fix pass: query rules now fire in a real consumer built from the packed
