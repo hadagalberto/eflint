@@ -12,4 +12,29 @@
     </ItemGroup>
   </Target>
 
+  <!-- EF Core 8+ ships Microsoft.EntityFrameworkCore.Analyzers (EF1002, and EF1003 from
+       EF Core 10). EFL3001 skips the shapes that analyzer already reports, so it needs to
+       know whether, and in which version, it is part of this build. The version is passed
+       to the compiler as build_property.EfLintEfCoreAnalyzersVersion. Set the property
+       yourself to override the detection (an empty value cannot be forced; use
+       eflint.EFL3001.reportBuiltInOverlap = true in .editorconfig instead). -->
+  <ItemGroup>
+    <CompilerVisibleProperty Include="EfLintEfCoreAnalyzersVersion" />
+  </ItemGroup>
+
+  <Target Name="EfLintDetectEfCoreAnalyzers"
+          AfterTargets="ResolveLockFileAnalyzers"
+          BeforeTargets="GenerateMSBuildEditorConfigFileCore"
+          Condition="'$(EfLintEfCoreAnalyzersVersion)' == ''">
+    <ItemGroup>
+      <_EfLintEfCoreAnalyzer Include="@(Analyzer)" Condition="'%(Filename)' == 'Microsoft.EntityFrameworkCore.Analyzers'" />
+      <_EfLintEfCoreAnalyzerVersion Include="%(_EfLintEfCoreAnalyzer.NuGetPackageVersion)" />
+    </ItemGroup>
+    <PropertyGroup>
+      <EfLintEfCoreAnalyzersVersion>@(_EfLintEfCoreAnalyzerVersion)</EfLintEfCoreAnalyzersVersion>
+      <!-- Present without NuGet metadata (for example a manual Analyzer item). -->
+      <EfLintEfCoreAnalyzersVersion Condition="'$(EfLintEfCoreAnalyzersVersion)' == '' and '@(_EfLintEfCoreAnalyzer)' != ''">true</EfLintEfCoreAnalyzersVersion>
+    </PropertyGroup>
+  </Target>
+
 </Project>

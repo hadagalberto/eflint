@@ -81,7 +81,23 @@ Opções específicas do EfLint:
 eflint.EFL3001.enabled = false
 eflint.EFL3002.enabled = true
 eflint.provider = postgres   # postgres | sqlserver | sqlite
+eflint.EFL1005.includeFiltered = true       # reporta também First/FirstOrDefault com filtro
+eflint.EFL3001.reportBuiltInOverlap = true  # reporta também o que EF1002/EF1003 já reportam
 ```
+
+## Relação com os analisadores do EF Core e as regras CA
+
+O EF Core e o SDK do .NET já cobrem alguns dos mesmos problemas. O EfLint evita reportar a
+mesma linha duas vezes quando consegue e documenta a sobreposição quando não consegue.
+
+| EfLint | Equivalente embutido | O que o EfLint faz |
+| --- | --- | --- |
+| EFL3001 | [EF1002](https://learn.microsoft.com/ef/core/querying/sql-queries#passing-parameters) (EF Core 8+, string interpolada passada a um método de SQL bruto), EF1003 (EF Core 10+, concatenação) | O pacote detecta `Microsoft.EntityFrameworkCore.Analyzers` e sua versão no build. O EFL3001 deixa de reportar a string interpolada (EF Core 8+) e a concatenação (EF Core 10+) passadas diretamente ao método, e continua reportando `string.Format`, `string.Concat`, condicionais e valores usados como identificadores. Use `eflint.EFL3001.reportBuiltInOverlap = true` para reportar os dois. |
+| EFL3002 | — | SQL interpolado achatado em uma variável `string` não é reportado por EF1002/EF1003. |
+| EFL2002 | [CA2016](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2016) (repassar o parâmetro `CancellationToken`) | Os dois podem disparar na mesma chamada quando a CA2016 está habilitada. O EFL2002 é a variante específica do EF: também usa tokens de variáveis locais e de parâmetros de lambda, e só olha chamadas do EF Core. Habilite apenas um, por exemplo `dotnet_diagnostic.CA2016.severity = none`. |
+| EFL1005 | `CoreEventId.FirstWithoutOrderByAndFilterWarning` (log em tempo de execução) | Mesma condição para `First`/`FirstOrDefault` (sem ordenação e sem filtro), em tempo de compilação; `Last` sem ordenação é reportado porque o EF Core lança exceção. |
+| EFL1006 | `CoreEventId.RowLimitingOperationWithoutOrderByWarning` (log em tempo de execução) | O equivalente em tempo de compilação para `Skip`/`Take` sem ordenação. |
+| EFL1010 | `RelationalEventId.MultipleCollectionIncludeWarning` (log em tempo de execução) | O equivalente em tempo de compilação; a correção adiciona `AsSplitQuery()`. |
 
 ## Desenvolvimento
 

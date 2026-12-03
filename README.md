@@ -80,7 +80,23 @@ EfLint-specific options:
 eflint.EFL3001.enabled = false
 eflint.EFL3002.enabled = true
 eflint.provider = postgres   # postgres | sqlserver | sqlite
+eflint.EFL1005.includeFiltered = true       # also report filtered First/FirstOrDefault
+eflint.EFL3001.reportBuiltInOverlap = true  # also report what EF1002/EF1003 report
 ```
+
+## Relationship with EF Core analyzers and CA rules
+
+EF Core and the .NET SDK already cover a few of the same problems. EfLint avoids reporting a
+line twice where it can, and documents the overlap where it cannot.
+
+| EfLint | Built-in counterpart | What EfLint does |
+| --- | --- | --- |
+| EFL3001 | [EF1002](https://learn.microsoft.com/ef/core/querying/sql-queries#passing-parameters) (EF Core 8+, interpolated string passed to a raw SQL method), EF1003 (EF Core 10+, concatenation) | The package detects `Microsoft.EntityFrameworkCore.Analyzers` and its version in the build. EFL3001 then skips the interpolated string (EF Core 8+) and the concatenation (EF Core 10+) passed directly to the method, and keeps reporting `string.Format`, `string.Concat`, conditionals and values used as identifiers. Set `eflint.EFL3001.reportBuiltInOverlap = true` to report both. |
+| EFL3002 | — | Interpolated SQL flattened through a `string` local is not reported by EF1002/EF1003. |
+| EFL2002 | [CA2016](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2016) (forward the `CancellationToken` parameter) | Both can fire on the same call when CA2016 is enabled. EFL2002 is the EF-specific variant: it also uses tokens from locals and lambda parameters and only looks at EF Core calls. Enable one of the two, for example `dotnet_diagnostic.CA2016.severity = none`. |
+| EFL1005 | `CoreEventId.FirstWithoutOrderByAndFilterWarning` (runtime log) | Same condition for `First`/`FirstOrDefault` (no ordering and no filter), reported at compile time; `Last` without ordering is reported because EF Core throws for it. |
+| EFL1006 | `CoreEventId.RowLimitingOperationWithoutOrderByWarning` (runtime log) | The compile-time counterpart for `Skip`/`Take` without ordering. |
+| EFL1010 | `RelationalEventId.MultipleCollectionIncludeWarning` (runtime log) | The compile-time counterpart; the code fix adds `AsSplitQuery()`. |
 
 ## Development
 

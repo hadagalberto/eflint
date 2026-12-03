@@ -265,6 +265,135 @@ public class RawSqlInjectionAnalyzerTests
         await test.RunAsync();
     }
 
+    // P2-10: with Microsoft.EntityFrameworkCore.Analyzers 8+ in the build (the package
+    // targets pass its version as build_property.EfLintEfCoreAnalyzersVersion), EF1002
+    // reports this exact argument, so EFL3001 stays silent by default.
+    [Fact]
+    public async Task InterpolatedString_WithEfCoreAnalyzerPresent_NoDiagnosticByDefault()
+    {
+        await VerifyWithEfCoreAnalyzersAsync("8.0.11", """
+            public class Sample
+            {
+                public void M(BlogContext db, string name)
+                {
+                    db.Blogs.FromSqlRaw($"SELECT * FROM Blogs WHERE Name = {name}");
+                    db.Database.ExecuteSqlRaw($"DELETE FROM Blogs WHERE Name = {name}");
+                }
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task StringFormat_WithEfCoreAnalyzerPresent_StillReports()
+    {
+        await VerifyWithEfCoreAnalyzersAsync("10.0.15", """
+            public class Sample
+            {
+                public void M(BlogContext db, string name, bool flag)
+                {
+                    db.Blogs.FromSqlRaw({|EFL3001:string.Format("SELECT * FROM Blogs WHERE Name = '{0}'", name)|});
+                    db.Blogs.FromSqlRaw({|EFL3001:string.Concat("SELECT * FROM Blogs WHERE Name = '", name, "'")|});
+                    db.Blogs.FromSqlRaw({|EFL3001:flag ? $"SELECT * FROM Blogs WHERE Name = {name}" : "SELECT * FROM Blogs"|});
+                }
+            }
+            """);
+    }
+
+    // EF1003 (concatenation) only exists from EF Core 10: with the EF Core 8 analyzer the
+    // concatenation is EFL3001's alone.
+    [Fact]
+    public async Task Concatenation_WithEfCore8Analyzer_StillReports()
+    {
+        await VerifyWithEfCoreAnalyzersAsync("8.0.11", """
+            public class Sample
+            {
+                public void M(BlogContext db, string name)
+                {
+                    db.Blogs.FromSqlRaw({|EFL3001:"SELECT * FROM Blogs WHERE Name = '" + name + "'"|});
+                }
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task Concatenation_WithEfCore10Analyzer_NoDiagnosticByDefault()
+    {
+        await VerifyWithEfCoreAnalyzersAsync("10.0.15", """
+            public class Sample
+            {
+                public void M(BlogContext db, string name)
+                {
+                    db.Blogs.FromSqlRaw("SELECT * FROM Blogs WHERE Name = '" + name + "'");
+                    db.Blogs.FromSqlRaw($"SELECT * FROM Blogs WHERE Name = {name}");
+                }
+            }
+            """);
+    }
+
+    // The identifier advice (allow-list, not FromSql) is EFL3001's own, so it still reports.
+    [Fact]
+    public async Task IdentifierHole_WithEfCoreAnalyzerPresent_StillReports()
+    {
+        await VerifyWithEfCoreAnalyzersAsync("8.0.11", """
+            public class Sample
+            {
+                public void M(BlogContext db, string column)
+                {
+                    db.Blogs.FromSqlRaw({|EFL3001:$"SELECT * FROM Blogs ORDER BY {column}"|});
+                }
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task ReportBuiltInOverlapOption_ReportsInterpolated()
+    {
+        var test = CreateTest("""
+            public class Sample
+            {
+                public void M(BlogContext db, string name)
+                {
+                    db.Blogs.FromSqlRaw({|EFL3001:$"SELECT * FROM Blogs WHERE Name = {name}"|});
+                    db.Blogs.FromSqlRaw({|EFL3001:"SELECT * FROM Blogs WHERE Name = '" + name + "'"|});
+                }
+            }
+            """);
+        test.TestState.AnalyzerConfigFiles.Add(("/.globalconfig", "is_global = true\nbuild_property.EfLintEfCoreAnalyzersVersion = 10.0.15\n"));
+        test.TestState.AnalyzerConfigFiles.Add(("/.editorconfig", "root = true\n\n[*.cs]\neflint.EFL3001.reportBuiltInOverlap = true\n"));
+        await test.RunAsync();
+    }
+
+    // A present analyzer without a NuGet version (a hand-added Analyzer item) counts as
+    // EF Core 8: interpolation is left to EF1002, concatenation is still reported.
+    [Fact]
+    public async Task EfCoreAnalyzerPresentWithoutVersion_TreatedAsEfCore8()
+    {
+        await VerifyWithEfCoreAnalyzersAsync("true", """
+            public class Sample
+            {
+                public void M(BlogContext db, string name)
+                {
+                    db.Blogs.FromSqlRaw($"SELECT * FROM Blogs WHERE Name = {name}");
+                    db.Blogs.FromSqlRaw({|EFL3001:"SELECT * FROM Blogs WHERE Name = '" + name + "'"|});
+                }
+            }
+            """);
+    }
+
+    private static Task VerifyWithEfCoreAnalyzersAsync(string version, string code)
+    {
+        var test = CreateTest(code);
+        test.TestState.AnalyzerConfigFiles.Add(("/.globalconfig", $"is_global = true\nbuild_property.EfLintEfCoreAnalyzersVersion = {version}\n"));
+        return test.RunAsync();
+    }
+
+    private static CSharpAnalyzerTest<RawSqlInjectionAnalyzer, DefaultVerifier> CreateTest(string code) =>
+        new()
+        {
+            ReferenceAssemblies = EfLintTestResources.EfCore,
+            TestCode = EfLintTestResources.WithModel(code),
+        };
+
     private static Task VerifyAsync(string code)
     {
         var test = new CSharpAnalyzerTest<RawSqlInjectionAnalyzer, DefaultVerifier>

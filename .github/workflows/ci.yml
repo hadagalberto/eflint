@@ -18,10 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup .NET 8
+      # The repository builds with the .NET 8 SDK (global.json). The .NET 10 SDK is needed
+      # by the packed-package test that builds a net10.0 consumer against EF Core 10.
+      - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: |
+            8.0.x
+            10.0.x
 
       - name: Restore
         run: dotnet restore EfLint.sln

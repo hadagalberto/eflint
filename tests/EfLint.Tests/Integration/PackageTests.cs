@@ -173,6 +173,75 @@ public class PackageTests
         }
     }
 
+    /// <summary>
+    /// P2-10: a real build of a consumer project with EF Core's own analyzer (EF Core 8 on
+    /// net8.0 and EF Core 10 on net10.0) and the packed EfLint package. The package targets
+    /// detect Microsoft.EntityFrameworkCore.Analyzers and its version; every injection shape
+    /// must then get exactly one warning between EF1002/EF1003 and EFL3001.
+    /// </summary>
+    [Theory]
+    [InlineData("net8.0", "8.0.11")]
+    [InlineData("net10.0", "10.0.15")]
+    public async Task BuiltInOverlap_RealBuild_OneWarningPerShape(string targetFramework, string efCoreVersion)
+    {
+        var packagePath = await PackedPackageHarness.GetSharedPackageAsync();
+        var workspace = PackedPackageHarness.CreateWorkspace("eflint-overlap-tests");
+        try
+        {
+            // One shape per line so each warning maps back to its shape by line number.
+            const string program = """
+                using Microsoft.EntityFrameworkCore;
+
+                public class Post { public int Id { get; set; } public string Name { get; set; } = ""; }
+
+                public class BlogContext : DbContext
+                {
+                    public DbSet<Post> Posts => Set<Post>();
+                }
+
+                public static class Queries
+                {
+                    public static void Run(BlogContext db, string name, bool flag)
+                    {
+                        db.Posts.FromSqlRaw($"SELECT * FROM Posts WHERE Name = {name}");
+                        db.Database.ExecuteSqlRaw("DELETE FROM Posts WHERE Name = '" + name + "'");
+                        db.Posts.FromSqlRaw(string.Format("SELECT * FROM Posts WHERE Name = '{0}'", name));
+                        db.Posts.FromSqlRaw(flag ? $"SELECT * FROM Posts WHERE Name = {name}" : "SELECT * FROM Posts");
+                    }
+                }
+                """;
+            var firstShapeLine = 14;
+            var shapeCount = 4;
+
+            var (exitCode, output) = await PackedPackageHarness.BuildConsumerProjectAsync(
+                workspace, "overlap", packagePath, program, targetFramework, efCoreVersion, noWarn: "CS1591");
+            Assert.True(exitCode == 0, Tail(output));
+
+            var warnings = System.Text.RegularExpressions.Regex.Matches(output, @"Program\.cs\((\d+),\d+\): warning (EFL3001|EF1002|EF1003)")
+                .Select(match => (Line: int.Parse(match.Groups[1].Value), Id: match.Groups[2].Value))
+                .Distinct()
+                .ToList();
+
+            for (var line = firstShapeLine; line < firstShapeLine + shapeCount; line++)
+            {
+                var ids = warnings.Where(warning => warning.Line == line).Select(warning => warning.Id).ToList();
+                Assert.True(
+                    ids.Count == 1,
+                    $"EF Core {efCoreVersion}, line {line}: expected exactly one injection warning, got [{string.Join(", ", ids)}].\n{Tail(output)}");
+            }
+
+            // The concatenation belongs to EFL3001 on EF Core 8 and to EF1003 on EF Core 10.
+            var concatenationOwner = efCoreVersion.StartsWith("10.", StringComparison.Ordinal) ? "EF1003" : "EFL3001";
+            Assert.Contains((firstShapeLine + 1, concatenationOwner), warnings);
+            Assert.Contains((firstShapeLine, "EF1002"), warnings);
+            Assert.Contains((firstShapeLine + 2, "EFL3001"), warnings);
+        }
+        finally
+        {
+            PackedPackageHarness.TryDeleteDirectory(workspace);
+        }
+    }
+
     private static string Tail(string output) =>
         output.Length <= 4000 ? output : output.Substring(output.Length - 4000);
 

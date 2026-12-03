@@ -51,11 +51,22 @@ internal static class PackedPackageHarness
     /// isolated folder, with the user's global packages folder as a read-only fallback so
     /// EF Core does not have to be downloaded again.
     /// </summary>
+    public static Task<(int ExitCode, string Output)> BuildConsumerProjectAsync(
+        string workspace,
+        string name,
+        string packagePath,
+        string programSource,
+        params string[] buildArguments) =>
+        BuildConsumerProjectAsync(workspace, name, packagePath, programSource, "net8.0", "8.0.11", "EF1002", buildArguments);
+
     public static async Task<(int ExitCode, string Output)> BuildConsumerProjectAsync(
         string workspace,
         string name,
         string packagePath,
         string programSource,
+        string targetFramework,
+        string efCoreVersion,
+        string noWarn,
         params string[] buildArguments)
     {
         var directory = Path.Combine(workspace, name);
@@ -77,14 +88,14 @@ internal static class PackedPackageHarness
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
                 <OutputType>Library</OutputType>
-                <TargetFramework>net8.0</TargetFramework>
+                <TargetFramework>{{targetFramework}}</TargetFramework>
                 <ImplicitUsings>enable</ImplicitUsings>
                 <Nullable>enable</Nullable>
-                <NoWarn>$(NoWarn);EF1002</NoWarn>
+                <NoWarn>$(NoWarn);{{noWarn}}</NoWarn>
               </PropertyGroup>
               <ItemGroup>
                 <PackageReference Include="EfLint" Version="{{GetPackageVersion(packagePath)}}" PrivateAssets="all" />
-                <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="8.0.11" />
+                <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="{{efCoreVersion}}" />
               </ItemGroup>
             </Project>
             """).ConfigureAwait(false);
