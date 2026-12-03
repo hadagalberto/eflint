@@ -41,3 +41,27 @@ generates the expected list from `EfLintDiagnostics` descriptors and fails when 
 missing from the project file. `SampleIntegrationTests` builds the sample with and without
 `-warnaserror` and asserts the exact diagnostic list. When adding a rule, add a violating method
 to the sample and extend that list.
+
+## Consumer smoke test
+
+`tests/consumer-smoke/run.sh` checks the package the way a user installs it. It creates a
+fresh `dotnet new console` project, adds the packed `EfLint` package with
+`dotnet add package --source`, and copies in the sample's `Program.cs` together with
+`tests/consumer-smoke/Repository.cs`. It then builds and asserts that every EFL rule is
+reported, applies the code fixes with `dotnet format analyzers`, and rebuilds with zero
+`error CS`. CI runs it on SDK 8.0.100 with EF Core 8, on SDK 8 with EF Core 9, and on SDK 10
+(net10.0, C# 14) with EF Core 10. To run it locally, use a work directory outside the
+repository so the repository's `global.json` and `Directory.Build.props` do not apply:
+
+```shell
+dotnet pack src/EfLint.Package/EfLint.Package.csproj -c Release -o /tmp/eflint-nupkg -p:VersionSuffix=local.1
+bash tests/consumer-smoke/run.sh /tmp/eflint-nupkg /tmp/eflint-consumer net8.0 8.0.11
+```
+
+Bump the version suffix on every pack: NuGet caches a package by id and version.
+
+Verified on 2026-12-03: making `EntityFrameworkCoreImports.AddImportIfUnboundAsync` return the
+document unchanged (the P1-3 using-adding code removed) makes the smoke test fail. The fixed
+`Repository.cs` then calls `CountAsync` without `using Microsoft.EntityFrameworkCore;` and
+the rebuild reports `error CS1061`. The net10.0 leg also found a real bug: C# 14 binds
+`array.Contains(x)` to `MemoryExtensions.Contains`, which EFL1009 did not recognize.

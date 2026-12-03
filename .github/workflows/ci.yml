@@ -6,10 +6,16 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  # Directory.Build.props turns on ContinuousIntegrationBuild when CI is true; set it
+  # explicitly so the packed nupkg is always built that way.
+  CI: true
+  DOTNET_NOLOGO: true
+
 jobs:
   build-and-test:
-    # Source files are checked out as LF on both platforms (.gitattributes), and every
-    # code-fix snapshot is verified with LF and CRLF input, so both jobs must agree.
+    # Source files are checked out as LF on every platform (.gitattributes), and every
+    # code-fix snapshot is verified with LF and CRLF input, so all jobs must agree.
     strategy:
       fail-fast: false
       matrix:
@@ -19,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
 
       # The repository builds with the .NET 8 SDK (global.json). The .NET 10 SDK is needed
-      # by the packed-package test that builds a net10.0 consumer against EF Core 10.
+      # by the packed-package tests that build net10.0 consumers against EF Core 10.
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
@@ -42,3 +48,63 @@ jobs:
 
       - name: Pack
         run: dotnet pack src/EfLint.Package/EfLint.Package.csproj -c Release --nologo -o artifacts
+
+      - name: Upload package
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eflint-nupkg
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+  # Installs the packed package into a fresh `dotnet new console` project, builds the
+  # sample against it, applies the code fixes with `dotnet format analyzers` and rebuilds.
+  # See tests/consumer-smoke/run.sh.
+  consumer-smoke:
+    name: consumer-smoke (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported SDK: Roslyn 4.8, the version the analyzers compile against.
+          - name: SDK 8.0.100, EF Core 8
+            sdk: 8.0.100
+            global-sdk: 8.0.100
+            roll-forward: disable
+            framework: net8.0
+            efcore: 8.0.11
+          - name: SDK 8, EF Core 9
+            sdk: 8.0.x
+            global-sdk: 8.0.100
+            roll-forward: latestFeature
+            framework: net8.0
+            efcore: 9.0.*
+          # net10.0 compiles with C# 14, which binds some LINQ calls differently.
+          - name: SDK 10, EF Core 10
+            sdk: 10.0.x
+            global-sdk: 10.0.100
+            roll-forward: latestFeature
+            framework: net10.0
+            efcore: 10.0.*
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 8.0.x packs the repository (global.json); the matrix SDK builds the consumer.
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            ${{ matrix.sdk }}
+
+      - name: Pack
+        run: >-
+          dotnet pack src/EfLint.Package/EfLint.Package.csproj -c Release --nologo -o nupkg
+          -p:VersionSuffix=ci.${{ github.run_number }}.${{ github.run_attempt }}
+
+      - name: Consumer smoke test
+        env:
+          SMOKE_SDK_VERSION: ${{ matrix.global-sdk }}
+          SMOKE_SDK_ROLL_FORWARD: ${{ matrix.roll-forward }}
+        run: bash tests/consumer-smoke/run.sh nupkg "$RUNNER_TEMP/consumer" "${{ matrix.framework }}" "${{ matrix.efcore }}"
