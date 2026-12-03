@@ -10,8 +10,8 @@ using EfLint.Infrastructure;
 namespace EfLint.Analyzers;
 
 /// <summary>
-/// EFL2003: user-defined methods called inside query lambdas cannot be
-/// translated to SQL by the EF Core provider.
+/// EFL2003: user-defined methods called inside query lambdas with a row (a query lambda
+/// parameter) as receiver or argument cannot be translated to SQL by the EF Core provider.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ClientEvaluationAnalyzer : DiagnosticAnalyzer
@@ -57,7 +57,17 @@ public sealed class ClientEvaluationAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        if (!QueryLambdaHelpers.IsInsideEfQueryLambda(invocation, symbols))
+        var rowLambdas = QueryLambdaHelpers.GetRowLambdas(invocation, symbols);
+        if (rowLambdas.Count == 0)
+        {
+            return;
+        }
+
+        // EF Core's funcletizer evaluates every subexpression that does not depend on a
+        // row (the query lambda's parameters) before translation and sends the result as
+        // a parameter: Where(p => p.Title == Normalize(input)) runs Normalize once on the
+        // client and works. Only a call fed by the row cannot be evaluated that way.
+        if (!DependsOnRow(invocation, rowLambdas))
         {
             return;
         }
@@ -88,6 +98,45 @@ public sealed class ClientEvaluationAnalyzer : DiagnosticAnalyzer
             EfLintDiagnostics.ClientEvaluation,
             location,
             method.Name));
+    }
+
+    private static bool DependsOnRow(IInvocationOperation invocation, List<IAnonymousFunctionOperation> rowLambdas)
+    {
+        if (invocation.Instance is not null && ReferencesRowParameter(invocation.Instance, rowLambdas))
+        {
+            return true;
+        }
+
+        foreach (var argument in invocation.Arguments)
+        {
+            if (ReferencesRowParameter(argument.Value, rowLambdas))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ReferencesRowParameter(IOperation operation, List<IAnonymousFunctionOperation> rowLambdas)
+    {
+        foreach (var node in operation.DescendantsAndSelf())
+        {
+            if (node is not IParameterReferenceOperation reference)
+            {
+                continue;
+            }
+
+            foreach (var lambda in rowLambdas)
+            {
+                if (SymbolEqualityComparer.Default.Equals(reference.Parameter.ContainingSymbol, lambda.Symbol))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

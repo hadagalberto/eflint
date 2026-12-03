@@ -22,37 +22,60 @@ internal static class QueryLambdaHelpers
     /// </summary>
     public static bool IsInsideEfQueryLambda(IOperation operation, EfSymbols symbols)
     {
+        return GetRowLambdas(operation, symbols).Count > 0;
+    }
+
+    /// <summary>
+    /// The lambdas, from the innermost outwards, whose parameters stand for database rows
+    /// at <paramref name="operation"/>: every enclosing lambda up to and including the
+    /// outermost one passed to an EF Core query operator. Lambdas further out enclose the
+    /// whole query, so EF Core sees their parameters as captured values. Empty when the
+    /// operation is not inside an EF Core query lambda.
+    /// </summary>
+    public static List<IAnonymousFunctionOperation> GetRowLambdas(IOperation operation, EfSymbols symbols)
+    {
+        var enclosing = new List<IAnonymousFunctionOperation>();
+        var outermostQueryLambda = -1;
         if (!symbols.HasEntityFrameworkCore)
         {
-            return false;
+            return enclosing;
         }
 
         var current = operation;
         while (current.Parent is not null)
         {
             current = current.Parent;
-            if (current is not IAnonymousFunctionOperation)
+            if (current is not IAnonymousFunctionOperation lambda)
             {
                 continue;
             }
 
-            var parent = current.Parent;
-            while (parent is IConversionOperation or IParenthesizedOperation)
+            enclosing.Add(lambda);
+            if (IsEfQueryLambda(lambda, symbols))
             {
-                parent = parent.Parent;
+                outermostQueryLambda = enclosing.Count - 1;
             }
+        }
 
-            if (parent is IArgumentOperation argument
-                && argument.Parent is IInvocationOperation invocation
-                && LambdaOperators.Contains(invocation.TargetMethod.Name))
-            {
-                var source = invocation.Instance
-                    ?? invocation.Arguments.FirstOrDefault(a => symbols.IsQueryableType(a.Parameter?.Type))?.Value;
-                if (source is not null && QueryChain.IsEfQuery(source, symbols))
-                {
-                    return true;
-                }
-            }
+        enclosing.RemoveRange(outermostQueryLambda + 1, enclosing.Count - outermostQueryLambda - 1);
+        return enclosing;
+    }
+
+    private static bool IsEfQueryLambda(IAnonymousFunctionOperation lambda, EfSymbols symbols)
+    {
+        var parent = lambda.Parent;
+        while (parent is IConversionOperation or IParenthesizedOperation)
+        {
+            parent = parent.Parent;
+        }
+
+        if (parent is IArgumentOperation argument
+            && argument.Parent is IInvocationOperation invocation
+            && LambdaOperators.Contains(invocation.TargetMethod.Name))
+        {
+            var source = invocation.Instance
+                ?? invocation.Arguments.FirstOrDefault(a => symbols.IsQueryableType(a.Parameter?.Type))?.Value;
+            return source is not null && QueryChain.IsEfQuery(source, symbols);
         }
 
         return false;

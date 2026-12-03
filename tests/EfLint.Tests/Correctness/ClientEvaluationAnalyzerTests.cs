@@ -111,18 +111,156 @@ public class ClientEvaluationAnalyzerTests
             """);
     }
 
+    // P2-8: this test used to expect EFL2003. GetThreshold() does not depend on the row,
+    // so EF Core's funcletizer evaluates it once on the client and sends the result as a
+    // parameter; the query runs (ClientEvaluationRuntimeTests). It is no longer reported.
     [Fact]
-    public async Task UserMethod_NestedInLambda_Reports()
+    public async Task UserMethod_NestedInLambda_NoRowDependency_NoDiagnostic()
     {
         await EfLintTestResources.VerifyAnalyzerAsync<ClientEvaluationAnalyzer>("""
             public class Sample
             {
                 public void M(BlogContext db)
                 {
-                    var blogs = db.Blogs.Where(b => b.Id > {|EFL2003:GetThreshold|}()).ToList();
+                    var blogs = db.Blogs.Where(b => b.Id > GetThreshold()).ToList();
                 }
 
                 private static int GetThreshold() => 5;
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task UserMethodOnCapturedVariableOnly_NoDiagnostic()
+    {
+        await EfLintTestResources.VerifyAnalyzerAsync<ClientEvaluationAnalyzer>("""
+            public class Sample
+            {
+                public void M(BlogContext db, string input)
+                {
+                    var blogs = db.Blogs.Where(b => b.Name == Normalize(input)).ToList();
+                }
+
+                private static string Normalize(string value) => value.Trim().ToUpperInvariant();
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task UserMethodOnConstant_NoDiagnostic()
+    {
+        await EfLintTestResources.VerifyAnalyzerAsync<ClientEvaluationAnalyzer>("""
+            public class Sample
+            {
+                public void M(BlogContext db)
+                {
+                    var blogs = db.Blogs.Where(b => b.Name == Normalize("  hello ")).OrderBy(b => Weight(3)).ToList();
+                }
+
+                private static string Normalize(string value) => value.Trim();
+                private static int Weight(int value) => value * 2;
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task InstanceUserMethodOnCapturedObject_NoDiagnostic()
+    {
+        await EfLintTestResources.VerifyAnalyzerAsync<ClientEvaluationAnalyzer>("""
+            public class Sample
+            {
+                private readonly Normalizer _normalizer = new();
+
+                public void M(BlogContext db, string input)
+                {
+                    var blogs = db.Blogs.Where(b => b.Name == _normalizer.Normalize(input)).ToList();
+                }
+            }
+
+            public class Normalizer
+            {
+                public string Normalize(string value) => value.Trim();
+            }
+            """);
+    }
+
+    // A parameter of a lambda that encloses the whole query is a captured value too.
+    [Fact]
+    public async Task UserMethodOnEnclosingNonQueryLambdaParameter_NoDiagnostic()
+    {
+        await EfLintTestResources.VerifyAnalyzerAsync<ClientEvaluationAnalyzer>("""
+            public class Sample
+            {
+                public void M(BlogContext db, List<string> inputs)
+                {
+                    var found = inputs.Select(input => db.Blogs.Count(b => b.Name == Normalize(input))).ToList();
+                }
+
+                private static string Normalize(string value) => value.Trim();
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task UserMethodOnLambdaParameterMember_Reports()
+    {
+        await EfLintTestResources.VerifyAnalyzerAsync<ClientEvaluationAnalyzer>("""
+            public class Sample
+            {
+                public void M(BlogContext db, string input)
+                {
+                    var blogs = db.Blogs.Where(b => {|EFL2003:Normalize|}(b.Name) == input).ToList();
+                }
+
+                private static string Normalize(string value) => value.Trim();
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task UserMethodOnOuterLambdaParameterInSubquery_Reports()
+    {
+        await EfLintTestResources.VerifyAnalyzerAsync<ClientEvaluationAnalyzer>("""
+            public class Sample
+            {
+                public void M(BlogContext db)
+                {
+                    var blogs = db.Blogs.Where(b => db.Blogs.Any(other => other.Id != b.Id && other.Name == {|EFL2003:Normalize|}(b.Name))).ToList();
+                }
+
+                private static string Normalize(string value) => value.Trim();
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task UserMethodOnRowInsideNestedEnumerableLambda_Reports()
+    {
+        await EfLintTestResources.VerifyAnalyzerAsync<ClientEvaluationAnalyzer>("""
+            public class Sample
+            {
+                public void M(BlogContext db, List<int> ids)
+                {
+                    var blogs = db.Blogs.Where(b => ids.Any(id => {|EFL2003:Matches|}(b, id))).ToList();
+                }
+
+                private static bool Matches(Blog b, int id) => b.Id == id;
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task UserMethodWithRowAndCapturedArguments_Reports()
+    {
+        await EfLintTestResources.VerifyAnalyzerAsync<ClientEvaluationAnalyzer>("""
+            public class Sample
+            {
+                public void M(BlogContext db, string input)
+                {
+                    var blogs = db.Blogs.OrderBy(b => {|EFL2003:Distance|}(input, b.Name)).ToList();
+                }
+
+                private static int Distance(string a, string b) => a.Length - b.Length;
             }
             """);
     }

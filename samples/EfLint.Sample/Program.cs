@@ -169,6 +169,11 @@ public static class Program
     public static List<Blog> ClientEvaluation(BlogContext context) =>
         context.Blogs.AsNoTracking().Where(blog => IsGoodName(blog.Name)).ToList();
 
+    // Not reported: IsGoodName(search) does not use the row, so EF Core evaluates it on the
+    // client before translation and sends the result as a SQL parameter.
+    public static List<Blog> ClientEvaluatedParameter(BlogContext context, string search) =>
+        context.Blogs.AsNoTracking().Where(blog => blog.Id > 0 && IsGoodName(search)).ToList();
+
     // EFL2004 — one context instance captured by a Parallel.ForEach lambda.
     public static void ContextAcrossThreads(BlogContext context)
     {
