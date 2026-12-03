@@ -242,6 +242,67 @@ public class PackageTests
         }
     }
 
+    /// <summary>
+    /// P3-12 finding: C# 14 (the default for net10.0) binds <c>array.Contains(value)</c> to
+    /// <c>MemoryExtensions.Contains</c> through the new implicit span conversion instead of
+    /// <c>Enumerable.Contains</c>. The real compiler decides the binding here, so EFL1009 is
+    /// checked on both language versions with a real build.
+    /// </summary>
+    [Theory]
+    [InlineData("net8.0", "8.0.11")]
+    [InlineData("net10.0", "10.0.15")]
+    public async Task LargeContains_RealBuild_ReportedOnEveryLanguageVersion(string targetFramework, string efCoreVersion)
+    {
+        var packagePath = await PackedPackageHarness.GetSharedPackageAsync();
+        var workspace = PackedPackageHarness.CreateWorkspace("eflint-contains-tests");
+        try
+        {
+            const string program = """
+                using System.Collections.Generic;
+                using System.Linq;
+                using Microsoft.EntityFrameworkCore;
+
+                public class Post { public int Id { get; set; } }
+
+                public class BlogContext : DbContext
+                {
+                    public DbSet<Post> Posts => Set<Post>();
+                }
+
+                public static class Queries
+                {
+                    public static List<Post> ByArray(BlogContext db, int[] ids) =>
+                        db.Posts.AsNoTracking().Where(p => ids.Contains(p.Id)).ToList();
+
+                    public static List<Post> ByList(BlogContext db, List<int> ids) =>
+                        db.Posts.AsNoTracking().Where(p => ids.Contains(p.Id)).ToList();
+                }
+                """;
+
+            // EFL1009 defaults to Info, which the build log does not show; raise it to a warning.
+            var projectDirectory = Path.Combine(workspace, "contains");
+            Directory.CreateDirectory(projectDirectory);
+            await File.WriteAllTextAsync(
+                Path.Combine(projectDirectory, ".editorconfig"),
+                "root = true\n\n[*.cs]\ndotnet_diagnostic.EFL1009.severity = warning\n");
+
+            var (exitCode, output) = await PackedPackageHarness.BuildConsumerProjectAsync(
+                workspace, "contains", packagePath, program, targetFramework, efCoreVersion, noWarn: "CS1591");
+            Assert.True(exitCode == 0, Tail(output));
+
+            var lines = System.Text.RegularExpressions.Regex.Matches(output, @"Program\.cs\((\d+),\d+\): warning EFL1009")
+                .Select(match => int.Parse(match.Groups[1].Value))
+                .Distinct()
+                .OrderBy(line => line)
+                .ToList();
+            Assert.True(lines.SequenceEqual(new[] { 15, 18 }), $"{targetFramework}: EFL1009 on lines [{string.Join(", ", lines)}], expected [15, 18].\n{Tail(output)}");
+        }
+        finally
+        {
+            PackedPackageHarness.TryDeleteDirectory(workspace);
+        }
+    }
+
     private static string Tail(string output) =>
         output.Length <= 4000 ? output : output.Substring(output.Length - 4000);
 

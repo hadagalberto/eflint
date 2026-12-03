@@ -171,6 +171,17 @@ public sealed class LargeContainsAnalyzer : DiagnosticAnalyzer
             return RawSqlHelpers.Unwrap(invocation.Arguments[0].Value);
         }
 
+        // C# 14 (net10.0) binds array.Contains(value) to MemoryExtensions.Contains through the
+        // implicit array-to-span conversion; the array is the operand of that conversion.
+        if (containing is not null
+            && containing.Name == "MemoryExtensions"
+            && containing.ContainingNamespace?.Name == "System"
+            && containing.ContainingNamespace.ContainingNamespace?.IsGlobalNamespace == true
+            && invocation.Arguments.Length > 0)
+        {
+            return RawSqlHelpers.Unwrap(invocation.Arguments[0].Value);
+        }
+
         return null;
     }
 
