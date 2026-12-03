@@ -13,6 +13,9 @@ namespace EfLint.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RawSqlInjectionAnalyzer : DiagnosticAnalyzer
 {
+    internal const string IdentifierAdvice =
+        "value is used as an identifier; validate it against an allow-list";
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(EfLintDiagnostics.RawSqlInjection);
 
@@ -55,10 +58,18 @@ public sealed class RawSqlInjectionAnalyzer : DiagnosticAnalyzer
             return;
         }
 
+        // A value spliced into an identifier position (FROM {table}, ORDER BY {column})
+        // cannot be parameterized; the only safe remedy is an allow-list.
+        var usesIdentifier = RawSqlHelpers.TryGetSqlParts(sqlArgument.Value, out var parts)
+            && SqlHoleClassifier.HasIdentifierHole(SqlHoleClassifier.Classify(parts));
+        var advice = usesIdentifier
+            ? IdentifierAdvice
+            : $"use '{method.SafeName}' with a FormattableString instead";
+
         context.ReportDiagnostic(Diagnostic.Create(
             EfLintDiagnostics.RawSqlInjection,
             sqlArgument.Syntax.GetLocation(),
             method.Name,
-            method.SafeName));
+            advice));
     }
 }

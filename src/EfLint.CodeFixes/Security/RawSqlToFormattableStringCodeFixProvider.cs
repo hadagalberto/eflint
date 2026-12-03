@@ -10,6 +10,7 @@ using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
+using EfLint.Infrastructure;
 
 namespace EfLint.CodeFixes.Security;
 
@@ -271,14 +272,24 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
     }
 
     /// <summary>
-    /// Decides, for every interpolation hole, whether the SQL text immediately
-    /// around it is a single unescaped quote pair, no quote at all, or something
-    /// ambiguous. Mixed policies and ambiguous shapes suppress the fix.
+    /// Classifies every hole with <see cref="SqlHoleClassifier"/>. The fix is offered only
+    /// when every hole is a plain value, or every hole is exactly wrapped by one quote pair
+    /// (those quotes are then removed). A hole inside a longer literal, in an identifier
+    /// position or in a comment cannot become a parameter without changing the query, so
+    /// the diagnostic stays and no fix is registered.
     /// </summary>
     private static bool TryPlanQuoteRemoval(List<SqlSegment> segments)
     {
+        var parts = new List<string?>(segments.Count);
+        foreach (var segment in segments)
+        {
+            parts.Add(segment.IsHole ? null : segment.Text);
+        }
+
+        var kinds = SqlHoleClassifier.Classify(parts);
         var quotedCount = 0;
         var unquotedCount = 0;
+        var holeIndex = 0;
 
         for (var i = 0; i < segments.Count; i++)
         {
@@ -287,84 +298,51 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
                 continue;
             }
 
-            var before = i > 0 && !segments[i - 1].IsHole ? segments[i - 1].Text : string.Empty;
-            var after = i + 1 < segments.Count && !segments[i + 1].IsHole ? segments[i + 1].Text : string.Empty;
-
-            var beforeQuote = GetAdjacentQuote(before, fromEnd: true);
-            var afterQuote = GetAdjacentQuote(after, fromEnd: false);
-
-            if (beforeQuote.Kind == AdjacentQuoteKind.Ambiguous
-                || afterQuote.Kind == AdjacentQuoteKind.Ambiguous)
+            switch (kinds[holeIndex++])
             {
-                // An escaped quote run cannot be reduced without changing the SQL.
-                return false;
-            }
+                case SqlHoleKind.Value:
+                    unquotedCount++;
+                    break;
 
-            if (beforeQuote.Kind == AdjacentQuoteKind.None && afterQuote.Kind == AdjacentQuoteKind.None)
-            {
-                unquotedCount++;
-                continue;
-            }
+                case SqlHoleKind.QuotedValue:
+                    var before = FindAdjacentText(segments, i, step: -1);
+                    var after = FindAdjacentText(segments, i, step: 1);
+                    if (before is null || after is null)
+                    {
+                        return false;
+                    }
 
-            if (beforeQuote.Kind == AdjacentQuoteKind.None
-                || afterQuote.Kind == AdjacentQuoteKind.None
-                || beforeQuote.Quote != afterQuote.Quote)
-            {
-                return false;
-            }
+                    before.TrimEnd = true;
+                    after.TrimStart = true;
+                    quotedCount++;
+                    break;
 
-            segments[i - 1].TrimEnd = true;
-            segments[i + 1].TrimStart = true;
-            quotedCount++;
+                default:
+                    return false;
+            }
         }
 
         // Quoting one hole but not another has no single correct transformation.
         return quotedCount == 0 || unquotedCount == 0;
     }
 
-    private enum AdjacentQuoteKind
+    /// <summary>The nearest non-empty text segment next to a hole, or null if a hole comes first.</summary>
+    private static SqlSegment? FindAdjacentText(List<SqlSegment> segments, int holeIndex, int step)
     {
-        None,
-        Single,
-        Ambiguous,
-    }
-
-    /// <summary>
-    /// Returns the quote character at the edge of <paramref name="text"/> only
-    /// when it is a single (unescaped) quote. A run of two or more identical
-    /// quotes is an escaped SQL quote and makes the whole fix unsafe.
-    /// </summary>
-    private static (AdjacentQuoteKind Kind, char Quote) GetAdjacentQuote(string text, bool fromEnd)
-    {
-        if (text.Length == 0)
+        for (var i = holeIndex + step; i >= 0 && i < segments.Count; i += step)
         {
-            return (AdjacentQuoteKind.None, '\0');
-        }
-
-        var index = fromEnd ? text.Length - 1 : 0;
-        var quote = text[index];
-        if (quote != '\'' && quote != '"')
-        {
-            return (AdjacentQuoteKind.None, '\0');
-        }
-
-        var step = fromEnd ? -1 : 1;
-        var count = 0;
-        for (var i = index; i >= 0 && i < text.Length; i += step)
-        {
-            if (text[i] != quote)
+            if (segments[i].IsHole)
             {
-                break;
+                return null;
             }
 
-            count++;
-            if (count > 1)
+            if (segments[i].Text.Length > 0)
             {
-                return (AdjacentQuoteKind.Ambiguous, '\0');
+                return segments[i];
             }
         }
 
-        return (AdjacentQuoteKind.Single, quote);
+        return null;
     }
 
     private static string EscapeInterpolatedText(string value)

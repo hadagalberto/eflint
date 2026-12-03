@@ -31,7 +31,7 @@ public static class EfLintDiagnostics
     public static readonly DiagnosticDescriptor RawSqlInjection = new(
         id: RawSqlInjectionId,
         title: "Raw SQL built from dynamic values",
-        messageFormat: "SQL passed to '{0}' contains non-constant values; use '{1}' with a FormattableString instead",
+        messageFormat: "SQL passed to '{0}' contains non-constant values; {1}",
         category: "Security",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,

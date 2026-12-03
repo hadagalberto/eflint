@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -82,6 +83,61 @@ internal static class RawSqlHelpers
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// Splits an interpolated string or a string concatenation into literal SQL text and
+    /// holes (null entries). Constant string operands of a concatenation are text; every
+    /// other operand, constant interpolations included, is a hole because the
+    /// FormattableString overloads would turn it into a parameter.
+    /// </summary>
+    public static bool TryGetSqlParts(IOperation operation, out List<string?> parts)
+    {
+        parts = new List<string?>();
+        var value = Unwrap(operation);
+        switch (value)
+        {
+            case IInterpolatedStringOperation interpolated:
+                foreach (var part in interpolated.Parts)
+                {
+                    switch (part)
+                    {
+                        case IInterpolatedStringTextOperation text:
+                            parts.Add(text.Text.ConstantValue.Value as string ?? string.Empty);
+                            break;
+                        case IInterpolationOperation:
+                            parts.Add(null);
+                            break;
+                        default:
+                            return false;
+                    }
+                }
+
+                return true;
+
+            case IBinaryOperation binary
+                when binary.OperatorKind == BinaryOperatorKind.Add && binary.Type?.SpecialType == SpecialType.System_String:
+                FlattenConcatenation(binary, parts);
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    private static void FlattenConcatenation(IOperation operation, List<string?> parts)
+    {
+        var value = Unwrap(operation);
+        if (value is IBinaryOperation binary
+            && binary.OperatorKind == BinaryOperatorKind.Add
+            && binary.Type?.SpecialType == SpecialType.System_String)
+        {
+            FlattenConcatenation(binary.LeftOperand, parts);
+            FlattenConcatenation(binary.RightOperand, parts);
+            return;
+        }
+
+        parts.Add(value is ILiteralOperation && value.ConstantValue.Value is string text ? text : null);
     }
 
     private static bool IsConstant(IOperation operation)
