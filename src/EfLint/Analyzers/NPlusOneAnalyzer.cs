@@ -11,9 +11,18 @@ using EfLint.Infrastructure;
 namespace EfLint.Analyzers;
 
 /// <summary>
-/// EFL1004: accessing an unincluded navigation, or issuing a query that depends on
-/// the current item, inside a foreach over EF query results produces one database
+/// EFL1004: issuing a query that depends on the current item, or lazy-loading an
+/// unincluded navigation, inside a loop over EF query results produces one database
 /// round trip per iteration — the N+1 pattern.
+/// <para>
+/// The loop may iterate the query directly, a local that holds its materialized result
+/// (<c>var blogs = await db.Blogs.ToListAsync(); foreach (var b in blogs)</c>), or index
+/// such a local in a <c>for</c> loop. The navigation form is reported only when the
+/// navigation can lazy-load: the compilation references
+/// Microsoft.EntityFrameworkCore.Proxies and the navigation is virtual, or the entity
+/// receives an <c>ILazyLoader</c> (or the <c>Action&lt;object, string&gt;</c> delegate).
+/// Without lazy loading the navigation is simply empty: no query runs.
+/// </para>
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NPlusOneAnalyzer : DiagnosticAnalyzer
@@ -36,29 +45,50 @@ public sealed class NPlusOneAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            // IForEachLoopOperation reports OperationKind.Loop.
+            var lazyLoading = new LazyLoadingInfo(startContext.Compilation);
+
+            // IForEachLoopOperation and IForLoopOperation report OperationKind.Loop.
             startContext.RegisterOperationAction(
-                operationContext => AnalyzeLoop(operationContext, symbols),
+                operationContext => AnalyzeLoop(operationContext, symbols, lazyLoading),
                 OperationKind.Loop);
         });
     }
 
-    private static void AnalyzeLoop(OperationAnalysisContext context, EfSymbols symbols)
+    private static void AnalyzeLoop(OperationAnalysisContext context, EfSymbols symbols, LazyLoadingInfo lazyLoading)
     {
-        if (context.Operation is not IForEachLoopOperation loop
-            || loop.Collection is null
-            || loop.Body is null)
+        if (context.Operation is not ILoopOperation { Body: not null } loop)
         {
             return;
         }
 
-        var loopVariable = GetLoopVariable(loop);
-        if (loopVariable is null)
+        LoopItem? item;
+        HashSet<string>? included;
+        switch (loop)
         {
-            return;
+            case IForEachLoopOperation { Collection: not null } forEach:
+                var loopVariable = GetLoopVariable(forEach);
+                if (loopVariable is null
+                    || !TryAnalyzeCollection(forEach.Collection, forEach, symbols, out included))
+                {
+                    return;
+                }
+
+                item = new LoopItem(loopVariable, indexedLocal: null);
+                break;
+
+            case IForLoopOperation forLoop:
+                if (!TryGetIndexedCollection(forLoop, symbols, out item, out included))
+                {
+                    return;
+                }
+
+                break;
+
+            default:
+                return;
         }
 
-        if (!TryAnalyzeCollection(loop.Collection, symbols, out var included))
+        if (item is null || included is null)
         {
             return;
         }
@@ -79,9 +109,10 @@ public sealed class NPlusOneAnalyzer : DiagnosticAnalyzer
             switch (node)
             {
                 case IMemberReferenceOperation member
-                    when IsLoopVariableReference(member.Instance, loopVariable)
+                    when item.IsItem(member.Instance)
                          && IsNavigation(member)
-                         && !included.Contains(member.Member.Name):
+                         && !included.Contains(member.Member.Name)
+                         && lazyLoading.CanLazyLoad(member):
                     context.ReportDiagnostic(Diagnostic.Create(
                         EfLintDiagnostics.NPlusOne,
                         GetMemberNameLocation(member),
@@ -90,7 +121,7 @@ public sealed class NPlusOneAnalyzer : DiagnosticAnalyzer
 
                 case IInvocationOperation invocation
                     when IsEfRootedInvocation(invocation, symbols)
-                         && ReferencesLoopVariable(invocation, loopVariable):
+                         && ReferencesLoopItem(invocation, item):
                     perItemQuery = invocation;
                     break;
             }
@@ -130,17 +161,77 @@ public sealed class NPlusOneAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// True when the foreach collection is rooted in an EF query (either the
-    /// IQueryable itself or a materializer such as ToList over one) and collects
-    /// the navigation names eagerly loaded by Include calls in the chain.
+    /// A <c>for</c> loop that indexes a local holding materialized EF results:
+    /// <c>for (var i = 0; i &lt; blogs.Count; i++) { var b = blogs[i]; ... }</c>. The item is
+    /// the element access itself and every local of the body initialized from it.
+    /// </summary>
+    private static bool TryGetIndexedCollection(
+        IForLoopOperation loop,
+        EfSymbols symbols,
+        out LoopItem? item,
+        out HashSet<string>? included)
+    {
+        item = null;
+        included = null;
+        foreach (var node in loop.Body.DescendantsAndSelf())
+        {
+            var indexed = node switch
+            {
+                IPropertyReferenceOperation { Property.IsIndexer: true } indexer => indexer.Instance,
+                IArrayElementReferenceOperation element => element.ArrayReference,
+                _ => null,
+            };
+
+            if (indexed is null
+                || RawSqlHelpers.Unwrap(indexed) is not ILocalReferenceOperation local
+                || !TryAnalyzeCollection(indexed, loop, symbols, out included))
+            {
+                continue;
+            }
+
+            item = new LoopItem(loopVariable: null, local.Local);
+            foreach (var declaration in loop.Body.DescendantsAndSelf().OfType<IVariableDeclaratorOperation>())
+            {
+                if (declaration.Initializer is not null && item.IsItem(declaration.Initializer.Value))
+                {
+                    item.AddAlias(declaration.Symbol);
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// True when the loop collection is rooted in an EF query (either the IQueryable
+    /// itself, a materializer such as ToList over one, or a local whose last value before
+    /// the loop is such a materialization, awaited or not) and collects the navigation
+    /// names eagerly loaded by Include calls in the chain.
     /// </summary>
     private static bool TryAnalyzeCollection(
         IOperation collection,
+        IOperation loop,
         EfSymbols symbols,
         out HashSet<string> included)
     {
         included = new HashSet<string>(StringComparer.Ordinal);
         var current = RawSqlHelpers.Unwrap(collection);
+
+        if (current is ILocalReferenceOperation local
+            && EfOperationHelpers.FindEnclosingFunction(loop) is { } function
+            && EfOperationHelpers.FindLastValueForSymbol(function, local.Local, loop.Syntax.SpanStart) is { } lastValue)
+        {
+            current = RawSqlHelpers.Unwrap(lastValue);
+            if (current is IAwaitOperation awaited)
+            {
+                current = RawSqlHelpers.Unwrap(awaited.Operation);
+            }
+
+            // A local only counts when it holds materialized results; a local holding
+            // the IQueryable itself is handled like the query (each loop runs it once).
+        }
 
         if (QueryChain.IsEfQuery(current, symbols))
         {
@@ -249,21 +340,137 @@ public sealed class NPlusOneAnalyzer : DiagnosticAnalyzer
         return invocation.Arguments.FirstOrDefault()?.Value;
     }
 
-    private static bool IsLoopVariableReference(IOperation? instance, ISymbol loopVariable)
+    /// <summary>The current loop item: the foreach variable, or an indexed local plus its aliases.</summary>
+    private sealed class LoopItem
     {
-        if (instance is null)
+        private readonly HashSet<ISymbol> _symbols = new(SymbolEqualityComparer.Default);
+        private readonly ILocalSymbol? _indexedLocal;
+
+        public LoopItem(ISymbol? loopVariable, ILocalSymbol? indexedLocal)
         {
+            if (loopVariable is not null)
+            {
+                _symbols.Add(loopVariable);
+            }
+
+            _indexedLocal = indexedLocal;
+        }
+
+        public void AddAlias(ISymbol symbol) => _symbols.Add(symbol);
+
+        public bool IsItem(IOperation? operation)
+        {
+            if (operation is null)
+            {
+                return false;
+            }
+
+            switch (RawSqlHelpers.Unwrap(operation))
+            {
+                case ILocalReferenceOperation local:
+                    return _symbols.Contains(local.Local);
+                case IParameterReferenceOperation parameter:
+                    return _symbols.Contains(parameter.Parameter);
+                case IPropertyReferenceOperation { Property.IsIndexer: true } indexer when _indexedLocal is not null:
+                    return IsIndexedLocal(indexer.Instance);
+                case IArrayElementReferenceOperation element when _indexedLocal is not null:
+                    return IsIndexedLocal(element.ArrayReference);
+                default:
+                    return false;
+            }
+        }
+
+        private bool IsIndexedLocal(IOperation? operation) =>
+            operation is not null
+            && RawSqlHelpers.Unwrap(operation) is ILocalReferenceOperation local
+            && SymbolEqualityComparer.Default.Equals(local.Local, _indexedLocal);
+    }
+
+    /// <summary>Whether a navigation can trigger a lazy load, and so a query per item.</summary>
+    private sealed class LazyLoadingInfo
+    {
+        private readonly bool _hasProxies;
+        private readonly INamedTypeSymbol? _lazyLoader;
+
+        public LazyLoadingInfo(Compilation compilation)
+        {
+            foreach (var assembly in compilation.ReferencedAssemblyNames)
+            {
+                if (assembly.Name == "Microsoft.EntityFrameworkCore.Proxies")
+                {
+                    _hasProxies = true;
+                    break;
+                }
+            }
+
+            _lazyLoader = compilation.GetTypeByMetadataName("Microsoft.EntityFrameworkCore.Infrastructure.ILazyLoader");
+        }
+
+        public bool CanLazyLoad(IMemberReferenceOperation member)
+        {
+            // Proxies override virtual navigations; a non-virtual one is never lazy-loaded.
+            if (_hasProxies && member.Member is IPropertySymbol { IsVirtual: true } or IPropertySymbol { IsOverride: true } or IPropertySymbol { IsAbstract: true })
+            {
+                return true;
+            }
+
+            for (var type = member.Instance?.Type as INamedTypeSymbol ?? member.Member.ContainingType;
+                 type is not null && type.SpecialType != SpecialType.System_Object;
+                 type = type.BaseType)
+            {
+                if (HasLazyLoaderService(type))
+                {
+                    return true;
+                }
+            }
+
             return false;
         }
 
-        return RawSqlHelpers.Unwrap(instance) switch
+        private bool HasLazyLoaderService(INamedTypeSymbol type)
         {
-            ILocalReferenceOperation local =>
-                SymbolEqualityComparer.Default.Equals(local.Local, loopVariable),
-            IParameterReferenceOperation parameter =>
-                SymbolEqualityComparer.Default.Equals(parameter.Parameter, loopVariable),
-            _ => false,
-        };
+            foreach (var constructor in type.InstanceConstructors)
+            {
+                foreach (var parameter in constructor.Parameters)
+                {
+                    if (IsLazyLoaderType(parameter.Type))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            foreach (var member in type.GetMembers())
+            {
+                var memberType = member switch
+                {
+                    IPropertySymbol property => property.Type,
+                    IFieldSymbol field => field.Type,
+                    _ => null,
+                };
+                if (memberType is not null && _lazyLoader is not null
+                    && SymbolEqualityComparer.Default.Equals(memberType, _lazyLoader))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool IsLazyLoaderType(ITypeSymbol type)
+        {
+            if (_lazyLoader is not null && SymbolEqualityComparer.Default.Equals(type, _lazyLoader))
+            {
+                return true;
+            }
+
+            // Lazy loading without proxies can also inject Action<object, string>.
+            return type is INamedTypeSymbol { Name: "Action", Arity: 2 } action
+                && action.ContainingNamespace?.ToDisplayString() == "System"
+                && action.TypeArguments[0].SpecialType == SpecialType.System_Object
+                && action.TypeArguments[1].SpecialType == SpecialType.System_String;
+        }
     }
 
     /// <summary>
@@ -318,19 +525,15 @@ public sealed class NPlusOneAnalyzer : DiagnosticAnalyzer
             || QueryChain.IsEfQuery(source, symbols);
     }
 
-    private static bool ReferencesLoopVariable(IInvocationOperation invocation, ISymbol loopVariable)
+    private static bool ReferencesLoopItem(IInvocationOperation invocation, LoopItem item)
     {
         foreach (var argument in invocation.Arguments)
         {
             foreach (var node in argument.Value.DescendantsAndSelf())
             {
-                switch (node)
+                if (item.IsItem(node))
                 {
-                    case ILocalReferenceOperation local
-                        when SymbolEqualityComparer.Default.Equals(local.Local, loopVariable):
-                    case IParameterReferenceOperation parameter
-                        when SymbolEqualityComparer.Default.Equals(parameter.Parameter, loopVariable):
-                        return true;
+                    return true;
                 }
             }
         }

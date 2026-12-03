@@ -142,13 +142,15 @@ public class QueryReceiverShapeTests
             }
             """);
 
+    // P2-9: the navigation form only reports when the navigation can lazy-load, which this
+    // model cannot, so the shape check uses the per-item query form of EFL1004 instead.
     [Theory]
     [InlineData("DbSet")]
     [InlineData("IQueryableLocal")]
     [InlineData("MethodReturningIQueryable")]
     public Task EFL1004_NPlusOne(string shape) =>
         VerifyWithModelAsync<NPlusOneAnalyzer>(NPlusOneModel, Build(shape,
-            "foreach (var b in {{Q}}.ToList())\n            {\n                var posts = b.{|EFL1004:Posts|};\n            }",
+            "foreach (var b in {{Q}}.ToList())\n            {\n                var c = db.Posts.{|EFL1004:Count|}(p => p.BlogId == b.Id);\n            }",
             contextType: "NPlusOneContext"));
 
     [Theory]
@@ -199,6 +201,7 @@ public class QueryReceiverShapeTests
         public class NpPost
         {
             public int Id { get; set; }
+            public int BlogId { get; set; }
         }
 
         public class NpBlog

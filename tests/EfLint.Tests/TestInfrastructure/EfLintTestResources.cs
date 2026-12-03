@@ -15,6 +15,12 @@ internal static class EfLintTestResources
     public static readonly ReferenceAssemblies EfCore = ReferenceAssemblies.Net.Net80.AddPackages(
         ImmutableArray.Create(new Microsoft.CodeAnalysis.Testing.PackageIdentity("Microsoft.EntityFrameworkCore.Relational", "8.0.11")));
 
+    /// <summary>EF Core plus the lazy-loading proxies package (UseLazyLoadingProxies).</summary>
+    public static readonly ReferenceAssemblies EfCoreWithProxies = ReferenceAssemblies.Net.Net80.AddPackages(
+        ImmutableArray.Create(
+            new Microsoft.CodeAnalysis.Testing.PackageIdentity("Microsoft.EntityFrameworkCore.Relational", "8.0.11"),
+            new Microsoft.CodeAnalysis.Testing.PackageIdentity("Microsoft.EntityFrameworkCore.Proxies", "8.0.11")));
+
     /// <summary>Minimal EF Core model shared by every analyzer test.</summary>
     public const string Model = """
         using System;
@@ -41,11 +47,15 @@ internal static class EfLintTestResources
     public static string WithModel(string code) => Model + code;
 
     public static Task VerifyAnalyzerAsync<TAnalyzer>(string code)
+        where TAnalyzer : DiagnosticAnalyzer, new() =>
+        VerifyAnalyzerAsync<TAnalyzer>(code, EfCore);
+
+    public static Task VerifyAnalyzerAsync<TAnalyzer>(string code, ReferenceAssemblies referenceAssemblies)
         where TAnalyzer : DiagnosticAnalyzer, new()
     {
         var test = new CSharpAnalyzerTest<TAnalyzer, DefaultVerifier>
         {
-            ReferenceAssemblies = EfCore,
+            ReferenceAssemblies = referenceAssemblies,
             TestCode = WithModel(code),
         };
 

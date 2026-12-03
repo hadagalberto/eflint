@@ -93,8 +93,22 @@ public static class Program
         return length;
     }
 
-    // EFL1004 — navigation accessed per item without being included.
-    public static int NavigationInLoop(BlogContext context)
+    // EFL1004 — one query per item of a materialized result (N+1).
+    public static int QueryPerItem(BlogContext context)
+    {
+        var total = 0;
+        var blogs = context.Blogs.AsNoTracking().ToList();
+        foreach (var blog in blogs)
+        {
+            total += context.Posts.Count(post => post.BlogId == blog.Id);
+        }
+
+        return total;
+    }
+
+    // Not reported: without lazy loading (no Microsoft.EntityFrameworkCore.Proxies, no
+    // ILazyLoader) an unincluded navigation runs no query; it is just empty.
+    public static int NavigationWithoutLazyLoading(BlogContext context)
     {
         var total = 0;
         foreach (var blog in context.Blogs.AsNoTracking().ToList())
