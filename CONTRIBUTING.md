@@ -50,7 +50,8 @@ fresh `dotnet new console` project, adds the packed `EfLint` package with
 `tests/consumer-smoke/Repository.cs`. It then builds and asserts that every EFL rule is
 reported, applies the code fixes with `dotnet format analyzers`, and rebuilds with zero
 `error CS`. CI runs it on SDK 8.0.100 with EF Core 8, on SDK 8 with EF Core 9, and on SDK 10
-(net10.0, C# 14) with EF Core 10. To run it locally, use a work directory outside the
+(net10.0, C# 14) with EF Core 10. `dotnet format` itself runs on the newest installed SDK,
+because the one in SDK 8.0.100 cannot locate the dotnet CLI on Linux. To run it locally, use a work directory outside the
 repository so the repository's `global.json` and `Directory.Build.props` do not apply:
 
 ```shell

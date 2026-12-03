@@ -71,9 +71,15 @@ if [ "$expected" != "$actual" ]; then
 fi
 echo "All $(echo "$expected" | wc -l | tr -d ' ') EFL rules reported."
 
+# dotnet format in SDK 8.0.100 stops with "Unable to locate dotnet CLI" on Linux, so the
+# fixes are applied with the newest installed SDK. The builds before and after stay on the
+# pinned SDK, which is what loads the analyzers in a user's build.
 echo "::group::dotnet format analyzers"
+if [ -f global.json ]; then mv global.json global.json.pinned; fi
+dotnet --version
 dotnet format analyzers Consumer.csproj --no-restore --severity info \
   --diagnostics EFL1002 EFL1007 EFL1010 EFL2001 EFL2002 EFL2006 EFL3001 --verbosity normal
+if [ -f global.json.pinned ]; then mv global.json.pinned global.json; fi
 echo "::endgroup::"
 
 if cmp -s Program.cs Program.cs.orig || cmp -s Repository.cs Repository.cs.orig; then
