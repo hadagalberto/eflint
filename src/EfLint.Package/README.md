@@ -58,6 +58,7 @@ dotnet build -p:EfLintEnabled=false
 | EFL2008 | Correctness | Redundant `Update`/`Attach` on an already tracked entity. |
 | EFL3001 | Security | Raw SQL built from interpolated or concatenated non-constant values (SQL injection). |
 | EFL3002 | Security | Interpolated SQL flattened into a `string` before being passed to a raw SQL API. |
+| EFL3003 | Security | `ExecuteDelete`/`ExecuteUpdate` on a whole `DbSet` with no `Where`. |
 
 All rules are configurable through `.editorconfig`, for example:
 

@@ -257,6 +257,7 @@ internal static class PackedPackageHarness
         dotnet_diagnostic.EFL2008.severity = warning
         dotnet_diagnostic.EFL3001.severity = warning
         dotnet_diagnostic.EFL3002.severity = warning
+        dotnet_diagnostic.EFL3003.severity = warning
         """;
 
     private static string FindDotNetRoot()

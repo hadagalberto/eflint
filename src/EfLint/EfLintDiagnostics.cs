@@ -7,6 +7,7 @@ public static class EfLintDiagnostics
 {
     public const string RawSqlInjectionId = "EFL3001";
     public const string FlattenedSqlInterpolationId = "EFL3002";
+    public const string UnfilteredBulkWriteId = "EFL3003";
 
     public const string EarlyMaterializationId = "EFL1001";
     public const string CountComparisonId = "EFL1002";
@@ -47,6 +48,16 @@ public static class EfLintDiagnostics
         isEnabledByDefault: true,
         description: "An interpolated string stored in a string variable is evaluated before the EF Core raw SQL API sees it, so its values are inlined into the SQL text.",
         helpLinkUri: Help(FlattenedSqlInterpolationId));
+
+    public static readonly DiagnosticDescriptor UnfilteredBulkWrite = new(
+        id: UnfilteredBulkWriteId,
+        title: "Bulk delete or update without a filter",
+        messageFormat: "'{0}' runs on every '{1}' row because the query has no Where; filter it or suppress this warning if the whole table is intended",
+        category: "Security",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "ExecuteDelete and ExecuteUpdate called directly on a DbSet translate to a DELETE or UPDATE statement without a WHERE clause, which changes every row of the table.",
+        helpLinkUri: Help(UnfilteredBulkWriteId));
 
     public static readonly DiagnosticDescriptor SyncOverAsync = new(
         id: SyncOverAsyncId,

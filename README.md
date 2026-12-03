@@ -62,6 +62,7 @@ dotnet build -p:EfLintEnabled=false
 | EFL2008 | Correctness | Redundant `Update`/`Attach` on an already tracked entity | — | [EFL2008](docs/rules/EFL2008.md) |
 | EFL3001 | Security | Raw SQL built from interpolated or concatenated non-constant values (SQL injection) | ✅ | [EFL3001](docs/rules/EFL3001.md) |
 | EFL3002 | Security | Interpolated SQL flattened to a `string` before reaching a raw SQL API | — | [EFL3002](docs/rules/EFL3002.md) |
+| EFL3003 | Security | `ExecuteDelete`/`ExecuteUpdate` on a whole `DbSet` with no `Where` | — | [EFL3003](docs/rules/EFL3003.md) |
 
 EfLint resolves EF Core types by symbol. If EF Core is not referenced, the analyzers do
 nothing.

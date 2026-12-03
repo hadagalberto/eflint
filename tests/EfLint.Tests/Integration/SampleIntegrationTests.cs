@@ -45,7 +45,7 @@ public class SampleIntegrationTests
             .Select(line => DiagnosticLine.Match(line).Groups[1].Value)
             .OrderBy(id => id, StringComparer.Ordinal)
             .ToArray();
-        // One violation for each of the 20 rules, plus a second EFL3001 case and an async
+        // One violation for each of the 21 rules, plus a second EFL3001 case and an async
         // EFL1005 case (P2-7) and a DatabaseFacade EFL2001 case (P2-11). The filtered
         // FirstOrDefault in FindBlog is not reported.
         var expected = new[]
@@ -54,7 +54,7 @@ public class SampleIntegrationTests
             "EFL1006", "EFL1007", "EFL1008", "EFL1009", "EFL1010",
             "EFL2001", "EFL2001", "EFL2002", "EFL2003", "EFL2004", "EFL2005",
             "EFL2006", "EFL2007", "EFL2008",
-            "EFL3001", "EFL3001", "EFL3002",
+            "EFL3001", "EFL3001", "EFL3002", "EFL3003",
         };
 
         Assert.Equal(expected, actual);

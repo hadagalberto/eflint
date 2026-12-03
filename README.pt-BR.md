@@ -63,6 +63,7 @@ dotnet build -p:EfLintEnabled=false
 | EFL2008 | Correção | `Update`/`Attach` redundante em entidade já rastreada | — | [EFL2008](docs/rules/EFL2008.md) |
 | EFL3001 | Segurança | SQL bruto construído com interpolação ou concatenação de valores não constantes (injeção de SQL) | ✅ | [EFL3001](docs/rules/EFL3001.md) |
 | EFL3002 | Segurança | SQL interpolado achatado em `string` antes de chegar a uma API de SQL bruto | — | [EFL3002](docs/rules/EFL3002.md) |
+| EFL3003 | Segurança | `ExecuteDelete`/`ExecuteUpdate` em um `DbSet` inteiro, sem `Where` | — | [EFL3003](docs/rules/EFL3003.md) |
 
 O EfLint resolve os tipos do EF Core por símbolo. Se o EF Core não estiver referenciado, os
 analisadores não fazem nada.

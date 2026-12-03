@@ -71,6 +71,14 @@ public static class Program
         return context.Database.SqlQueryRaw<int>(sql);
     }
 
+    // EFL3003 — ExecuteDelete on a whole DbSet: DELETE without WHERE.
+    public static int UnfilteredBulkDelete(BlogContext context) =>
+        context.Blogs.ExecuteDelete();
+
+    // Not reported: the bulk delete is filtered.
+    public static int FilteredBulkDelete(BlogContext context, int id) =>
+        context.Blogs.Where(blog => blog.Id == id).ExecuteDelete();
+
     // EFL1001 — materialized before a later query operator.
     public static List<Blog> EarlyMaterialization(BlogContext context) =>
         context.Blogs.AsNoTracking().ToList().Where(blog => blog.Id > 0).ToList();

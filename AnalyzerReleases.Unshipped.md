@@ -22,3 +22,4 @@ EFL2007 | Correctness | Info | StringComparisonInQueryAnalyzer, [Documentation](
 EFL2008 | Correctness | Warning | RedundantUpdateAttachAnalyzer, [Documentation](https://github.com/hadagalberto/eflint/blob/main/docs/rules/EFL2008.md)
 EFL3001 | Security | Warning | RawSqlInjectionAnalyzer, [Documentation](https://github.com/hadagalberto/eflint/blob/main/docs/rules/EFL3001.md)
 EFL3002 | Security | Warning | FlattenedSqlInterpolationAnalyzer, [Documentation](https://github.com/hadagalberto/eflint/blob/main/docs/rules/EFL3002.md)
+EFL3003 | Security | Warning | UnfilteredBulkWriteAnalyzer, [Documentation](https://github.com/hadagalberto/eflint/blob/main/docs/rules/EFL3003.md)
