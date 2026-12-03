@@ -21,6 +21,21 @@ internal static class PackedPackageHarness
     private const string AnalyzerEntry = "analyzers/dotnet/cs/EfLint.dll";
     private const string CodeFixesEntry = "analyzers/dotnet/cs/EfLint.CodeFixes.dll";
 
+    private static readonly Lazy<Task<string>> SharedPackage = new(PackSharedAsync);
+
+    /// <summary>
+    /// Packs the repository once per test run and returns the path of the nupkg. Tests
+    /// that only inspect or consume the package share it instead of packing again.
+    /// </summary>
+    public static Task<string> GetSharedPackageAsync() => SharedPackage.Value;
+
+    private static async Task<string> PackSharedAsync()
+    {
+        var workspace = CreateWorkspace("eflint-shared-package");
+        var directory = await PackAsync(workspace, DotNetRunner.FindRepositoryRoot()).ConfigureAwait(false);
+        return Directory.GetFiles(directory, "*.nupkg").Single();
+    }
+
     public static async Task<string> PackAsync(string workspace, string repositoryRoot)
     {
         var packageDirectory = Path.Combine(workspace, "packages");

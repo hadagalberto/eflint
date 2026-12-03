@@ -34,6 +34,11 @@ internal static class DotNetRunner
             RedirectStandardError = true,
         };
 
+        // Tests match tool output (diagnostic ids, "error CS"); keep it in English on
+        // machines whose UI culture would otherwise localize the SDK messages.
+        startInfo.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
+        startInfo.Environment["DOTNET_NOLOGO"] = "1";
+
         foreach (var argument in arguments)
         {
             startInfo.ArgumentList.Add(argument);

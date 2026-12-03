@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Threading.Tasks;
 using EfLint.Tests.TestInfrastructure;
 using Xunit;
@@ -53,6 +55,46 @@ public class PackageTests
             if (Directory.Exists(workspace))
             {
                 Directory.Delete(workspace, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// P1-5: an analyzer compiled against a newer Roslyn than the host compiler is not
+    /// loaded (warning CS8032), which silently disables every rule. The .NET 8 SDK line
+    /// starts at 8.0.100, which ships Roslyn 4.8, so no Microsoft.CodeAnalysis reference
+    /// of the packed DLLs may exceed 4.8.0.0.
+    /// </summary>
+    [Fact]
+    public async Task AnalyzerReferencesRoslynAtMost_4_8()
+    {
+        var packagePath = await PackedPackageHarness.GetSharedPackageAsync();
+        var ceiling = new Version(4, 8, 0, 0);
+
+        using var archive = ZipFile.OpenRead(packagePath);
+        foreach (var entryName in new[] { "analyzers/dotnet/cs/EfLint.dll", "analyzers/dotnet/cs/EfLint.CodeFixes.dll" })
+        {
+            var entry = archive.GetEntry(entryName);
+            Assert.NotNull(entry);
+            using var stream = entry!.Open();
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory);
+            memory.Position = 0;
+
+            using var peReader = new PEReader(memory);
+            var metadata = peReader.GetMetadataReader();
+            var roslynReferences = metadata.AssemblyReferences
+                .Select(handle => metadata.GetAssemblyReference(handle))
+                .Select(reference => (Name: metadata.GetString(reference.Name), reference.Version))
+                .Where(reference => reference.Name.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal))
+                .ToList();
+
+            Assert.NotEmpty(roslynReferences);
+            foreach (var (name, version) in roslynReferences)
+            {
+                Assert.True(
+                    version <= ceiling,
+                    $"{entryName} references {name} {version}; the .NET 8.0.100 SDK only loads analyzers built against Roslyn <= {ceiling}.");
             }
         }
     }
