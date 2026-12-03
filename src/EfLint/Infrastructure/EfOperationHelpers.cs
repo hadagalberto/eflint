@@ -77,10 +77,13 @@ internal static class EfOperationHelpers
         }
 
         var usePosition = operation.Syntax.SpanStart;
+        var root = GetRootOperation(operation);
+        var rootMember = GetFunctionSymbol(root);
+        var insideNestedFunction = IsInsideNestedFunction(operation.Syntax);
         ISymbol? best = null;
         var bestPosition = -1;
 
-        foreach (var candidate in GetCancellationTokenCandidates(GetRootOperation(operation), symbols))
+        foreach (var candidate in GetCancellationTokenCandidates(root, symbols))
         {
             var declarationPosition = GetDeclarationPosition(candidate);
             if (declarationPosition > usePosition || declarationPosition <= bestPosition)
@@ -88,7 +91,15 @@ internal static class EfOperationHelpers
                 continue;
             }
 
-            if (IsInScope(model, usePosition, candidate))
+            // A parameter of the member itself is in scope everywhere in its body: a local
+            // of the same body cannot reuse its name (CS0136). Only a lambda or local
+            // function can shadow it, so outside those the lookup is skipped.
+            var isMemberParameter = !insideNestedFunction
+                && candidate is IParameterSymbol parameter
+                && rootMember is not null
+                && SymbolEqualityComparer.Default.Equals(parameter.ContainingSymbol, rootMember);
+
+            if (isMemberParameter || IsInScope(model, usePosition, candidate))
             {
                 best = candidate;
                 bestPosition = declarationPosition;
@@ -96,6 +107,23 @@ internal static class EfOperationHelpers
         }
 
         return best;
+    }
+
+    private static bool IsInsideNestedFunction(SyntaxNode node)
+    {
+        for (var current = node.Parent; current is not null; current = current.Parent)
+        {
+            switch (current)
+            {
+                case Microsoft.CodeAnalysis.CSharp.Syntax.AnonymousFunctionExpressionSyntax:
+                case Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax:
+                    return true;
+                case Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax:
+                    return false;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsInScope(SemanticModel model, int position, ISymbol candidate)

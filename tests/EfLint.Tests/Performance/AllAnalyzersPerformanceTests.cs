@@ -22,6 +22,7 @@ namespace EfLint.Tests.Performance;
 /// (<c>logAnalyzerExecutionTime: true</c>), the same numbers
 /// <c>dotnet build -p:ReportAnalyzer=true</c> prints.
 /// </summary>
+[Collection(TimingCollection.Name)]
 public class AllAnalyzersPerformanceTests
 {
     private const int ClassCount = 40;
@@ -172,6 +173,32 @@ public class AllAnalyzersPerformanceTests
         var after = template.Replace(
             "BODY",
             body.Replace("db.Blogs.{|EFL2001:ToList|}()", $"await db.Blogs.ToListAsync({expectedToken})"));
+        return EfLintTestResources.VerifyCodeFixAsync<SyncOverAsyncAnalyzer, EfLint.CodeFixes.Correctness.SyncOverAsyncCodeFixProvider>(before, after);
+    }
+
+    // Inside a lambda or local function a same-named parameter or local (of another type)
+    // shadows the method's token, so the lookup must still run there: passing 'ct' would
+    // pass the int.
+    [Theory]
+    [InlineData("Func<int, Task> f = async ct => { var blogs = db.Blogs.{|EFL2001:ToList|}(); await Task.Yield(); };")]
+    [InlineData("Func<Task> f = async () => { int ct = 0; var blogs = db.Blogs.{|EFL2001:ToList|}(); await Task.Yield(); };")]
+    [InlineData("async Task Local(int ct) { var blogs = db.Blogs.{|EFL2001:ToList|}(); await Task.Yield(); }")]
+    public Task EFL2001_ParameterShadowedInNestedFunction_NotUsed(string body)
+    {
+        const string template = """
+            public class Sample
+            {
+                public async Task M(BlogContext db, CancellationToken ct)
+                {
+                    BODY
+                    await Task.CompletedTask;
+                }
+            }
+            """;
+        var before = template.Replace("BODY", body);
+        var after = template.Replace(
+            "BODY",
+            body.Replace("db.Blogs.{|EFL2001:ToList|}()", "await db.Blogs.ToListAsync()"));
         return EfLintTestResources.VerifyCodeFixAsync<SyncOverAsyncAnalyzer, EfLint.CodeFixes.Correctness.SyncOverAsyncCodeFixProvider>(before, after);
     }
 

@@ -10,6 +10,7 @@ using Xunit;
 
 namespace EfLint.Tests.Performance;
 
+[Collection(TimingCollection.Name)]
 public class AnalyzerPerformanceTests
 {
     [Fact]
