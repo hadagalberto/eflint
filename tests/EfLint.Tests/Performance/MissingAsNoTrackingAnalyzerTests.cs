@@ -310,6 +310,128 @@ public class MissingAsNoTrackingAnalyzerTests
             """);
     }
 
+    // P1-2: a materialized entity that is returned escapes the method. A caller may
+    // modify it and call SaveChanges, so AsNoTracking() would silently drop the update.
+    [Fact]
+    public async Task ReturnedEntity_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public Blog? M(BlogContext db, int id)
+                {
+                    var blog = db.Blogs.FirstOrDefault(b => b.Id == id);
+                    return blog;
+                }
+            }
+            """);
+    }
+
+    // P1-2: expression-bodied methods return the materialized entity directly.
+    [Fact]
+    public async Task ExpressionBodiedReturn_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public Blog? M(BlogContext db, int id) =>
+                    db.Blogs.FirstOrDefault(b => b.Id == id);
+            }
+            """);
+    }
+
+    // P1-2: assigning the materialized entity to a field lets it escape the method.
+    [Fact]
+    public async Task AssignedToField_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                private Blog? _cache;
+
+                public void M(BlogContext db)
+                {
+                    _cache = db.Blogs.First();
+                }
+            }
+            """);
+    }
+
+    // P1-2: an iterator hands each materialized entity to its caller.
+    [Fact]
+    public async Task YieldedEntity_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public System.Collections.Generic.IEnumerable<Blog> M(BlogContext db)
+                {
+                    yield return db.Blogs.First();
+                }
+            }
+            """);
+    }
+
+    // P1-2: passing the materialized entities to a user method lets that method keep
+    // and modify them; the query result therefore escapes.
+    [Fact]
+    public async Task PassedToUserMethod_NoDiagnostic()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public void M(BlogContext db)
+                {
+                    Consume(db.Blogs.ToList());
+                }
+
+                private static void Consume(System.Collections.Generic.List<Blog> blogs)
+                {
+                }
+            }
+            """);
+    }
+
+    // P1-2: a local collection that is only iterated and read does not escape, so the
+    // rule keeps reporting. This guards the escape logic against over-suppression.
+    [Fact]
+    public async Task LocalReadOnlyLoop_Reports()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public void M(BlogContext db)
+                {
+                    var blogs = db.Blogs.{|EFL1003:ToList|}();
+                    foreach (var blog in blogs)
+                    {
+                        System.Console.WriteLine(blog.Name);
+                    }
+                }
+            }
+            """);
+    }
+
+    // P1-2: an identity projection still materializes tracked entities. When the local
+    // is only read it is reported (the escape tests cover the returned variants).
+    [Fact]
+    public async Task EntityIdentityProjectionLocal_Reports()
+    {
+        await VerifyAsync("""
+            public class Sample
+            {
+                public void M(BlogContext db)
+                {
+                    var blogs = db.Blogs.Select(b => b).{|EFL1003:ToList|}();
+                    foreach (var blog in blogs)
+                    {
+                        System.Console.WriteLine(blog.Name);
+                    }
+                }
+            }
+            """);
+    }
+
     private static Task VerifyAsync(string code) =>
         EfLintTestResources.VerifyAnalyzerAsync<MissingAsNoTrackingAnalyzer>(code);
 }

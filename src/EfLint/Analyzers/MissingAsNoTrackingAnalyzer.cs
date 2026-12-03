@@ -103,6 +103,16 @@ public sealed class MissingAsNoTrackingAnalyzer : DiagnosticAnalyzer
             return;
         }
 
+        // Escape analysis (P1-2): the materialized entity (or an element of the
+        // materialized collection) may leave this method. Callers are then free to
+        // modify it and call SaveChanges, which silently saves nothing when the
+        // entity was loaded with AsNoTracking. Only report when the result is proven
+        // to stay inside the method and be read-only.
+        if (EscapesMethod(invocation, symbols))
+        {
+            return;
+        }
+
         var options = EfLintOptions.Create(context.Options, invocation.Syntax.SyntaxTree);
         if (!options.IsRuleEnabled(EfLintDiagnostics.MissingAsNoTrackingId))
         {
@@ -485,6 +495,271 @@ public sealed class MissingAsNoTrackingAnalyzer : DiagnosticAnalyzer
             || symbols.IsDbSetType(method.ContainingType)
             || symbols.IsDbContextType(invocation.Instance?.Type)
             || symbols.IsDbSetType(invocation.Instance?.Type);
+    }
+
+    /// <summary>
+    /// True when the materialized value, or an element of the materialized collection,
+    /// leaves the method: it is returned, yielded, stored in a field/property, passed to
+    /// a user method, or captured by something that itself escapes.
+    /// </summary>
+    private static bool EscapesMethod(IInvocationOperation invocation, EfSymbols symbols)
+    {
+        var function = EfOperationHelpers.FindEnclosingFunction(invocation);
+        if (function is null)
+        {
+            return true;
+        }
+
+        // Expression-bodied methods and direct return/yield statements cover the most
+        // common repository shape. The operation tree for an arrow body is not always a
+        // return operation, so check the syntax as well.
+        if (IsDirectlyReturnedOrYielded(invocation.Syntax))
+        {
+            return true;
+        }
+
+        var pending = new Queue<ISymbol>();
+        var seen = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        if (ClassifyUsage(invocation, symbols, pending))
+        {
+            return true;
+        }
+
+        while (pending.Count > 0)
+        {
+            var symbol = pending.Dequeue();
+            if (!seen.Add(symbol))
+            {
+                continue;
+            }
+
+            foreach (var node in function.DescendantsAndSelf())
+            {
+                IOperation? reference = node switch
+                {
+                    ILocalReferenceOperation local
+                        when SymbolEqualityComparer.Default.Equals(local.Local, symbol) => local,
+                    IParameterReferenceOperation parameter
+                        when SymbolEqualityComparer.Default.Equals(parameter.Parameter, symbol) => parameter,
+                    _ => null,
+                };
+
+                if (reference is not null && ClassifyUsage(reference, symbols, pending))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsDirectlyReturnedOrYielded(SyntaxNode syntax)
+    {
+        foreach (var ancestor in syntax.Ancestors())
+        {
+            if (ancestor is ReturnStatementSyntax returnStatement
+                && returnStatement.Expression is not null
+                && returnStatement.Expression.Span.Contains(syntax.Span))
+            {
+                return true;
+            }
+
+            if (ancestor is YieldStatementSyntax yieldStatement
+                && yieldStatement.Expression is not null
+                && yieldStatement.Expression.Span.Contains(syntax.Span))
+            {
+                return true;
+            }
+
+            if (ancestor is ArrowExpressionClauseSyntax arrow
+                && arrow.Expression.Span.Contains(syntax.Span))
+            {
+                return true;
+            }
+
+            // A nested lambda owns its own return statements; the analyzer already
+            // ignores queries inside lambdas, so stop at the first statement boundary.
+            if (ancestor is AnonymousFunctionExpressionSyntax)
+            {
+                return false;
+            }
+
+            if (ancestor is StatementSyntax and not LocalFunctionStatementSyntax)
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Walks the value's usages. Returns true when the value escapes; enqueues a local
+    /// (or loop variable) whose later references must be inspected when it is merely
+    /// stored. Reading a property of an entity does not make the entity escape.
+    /// </summary>
+    private static bool ClassifyUsage(IOperation value, EfSymbols symbols, Queue<ISymbol> pending)
+    {
+        var current = value;
+        for (var depth = 0; depth < MaxChainDepth && current.Parent is not null; depth++)
+        {
+            var parent = current.Parent;
+            switch (parent)
+            {
+                case IConversionOperation:
+                case IParenthesizedOperation:
+                    current = parent;
+                    continue;
+
+                case IReturnOperation:
+                    return true;
+
+                case IExpressionStatementOperation:
+                    return false;
+
+                case IConditionalOperation conditional
+                    when ReferenceEquals(conditional.WhenTrue, current)
+                         || ReferenceEquals(conditional.WhenFalse, current):
+                    current = parent;
+                    continue;
+
+                case ICoalesceOperation coalescing
+                    when ReferenceEquals(coalescing.Value, current)
+                         || ReferenceEquals(coalescing.WhenNull, current):
+                    current = parent;
+                    continue;
+
+                case IVariableInitializerOperation initializer
+                    when initializer.Parent is IVariableDeclaratorOperation declarator:
+                    EnqueueIfEntityCarrier(declarator.Symbol, pending);
+                    return false;
+
+                case ISimpleAssignmentOperation assignment
+                    when ReferenceEquals(assignment.Value, current):
+                    if (assignment.Target is ILocalReferenceOperation local)
+                    {
+                        EnqueueIfEntityCarrier(local.Local, pending);
+                        return false;
+                    }
+
+                    if (assignment.Target is IParameterReferenceOperation)
+                    {
+                        return false;
+                    }
+
+                    // Field, property, array element or anything else: the value escapes.
+                    return true;
+
+                case IArgumentOperation argument:
+                    if (argument.Parameter?.RefKind is RefKind.Out or RefKind.Ref)
+                    {
+                        return true;
+                    }
+
+                    if (argument.Parent is not IInvocationOperation owner)
+                    {
+                        return true;
+                    }
+
+                    if (IsLinqOrEfMethod(owner.TargetMethod, symbols))
+                    {
+                        current = owner;
+                        continue;
+                    }
+
+                    return true;
+
+                case IInvocationOperation invocation
+                    when ReferenceEquals(invocation.Instance, current):
+                    if (IsLinqOrEfMethod(invocation.TargetMethod, symbols))
+                    {
+                        current = invocation;
+                        continue;
+                    }
+
+                    return true;
+
+                case IMemberReferenceOperation:
+                    // Reading a member of the entity (e.g. blog.Name) does not let the
+                    // entity itself escape.
+                    return false;
+
+                case IForEachLoopOperation loop
+                    when ReferenceEquals(loop.Collection, current):
+                    var loopVariable = GetLoopVariable(loop);
+                    if (loopVariable is not null)
+                    {
+                        EnqueueIfEntityCarrier(loopVariable, pending);
+                    }
+
+                    return false;
+
+                case IArrayElementReferenceOperation element
+                    when ReferenceEquals(element.ArrayReference, current):
+                    current = element;
+                    continue;
+
+                default:
+                    return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static void EnqueueIfEntityCarrier(ISymbol symbol, Queue<ISymbol> pending)
+    {
+        var type = symbol switch
+        {
+            ILocalSymbol local => local.Type,
+            IParameterSymbol parameter => parameter.Type,
+            _ => null,
+        };
+
+        // Only track values that could still hold an entity. Aggregates such as int or
+        // string cannot carry the entity to a caller.
+        if (type is not null && !type.IsValueType && type.SpecialType != SpecialType.System_String)
+        {
+            pending.Enqueue(symbol);
+        }
+    }
+
+    private static ISymbol? GetLoopVariable(IForEachLoopOperation loop)
+    {
+        var value = loop.LoopControlVariable is null ? null : RawSqlHelpers.Unwrap(loop.LoopControlVariable);
+        return value switch
+        {
+            IVariableDeclaratorOperation declarator => declarator.Symbol,
+            ILocalReferenceOperation local => local.Local,
+            IParameterReferenceOperation parameter => parameter.Parameter,
+            _ => null,
+        };
+    }
+
+    private static bool IsLinqOrEfMethod(IMethodSymbol method, EfSymbols symbols)
+    {
+        if (QueryChain.IsMaterializer(method, symbols))
+        {
+            return true;
+        }
+
+        var containing = method.ContainingType;
+        if (containing is null)
+        {
+            return false;
+        }
+
+        if (SymbolEqualityComparer.Default.Equals(containing, symbols.EntityFrameworkQueryableExtensions)
+            || SymbolEqualityComparer.Default.Equals(containing, symbols.RelationalQueryableExtensions))
+        {
+            return true;
+        }
+
+        var ns = containing.ContainingNamespace;
+        return (containing.Name == "Queryable" || containing.Name == "Enumerable")
+            && ns?.Name == "Linq"
+            && ns.ContainingNamespace?.Name == "System";
     }
 
     private static Location GetNameLocation(IInvocationOperation invocation)
