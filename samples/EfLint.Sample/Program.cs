@@ -71,6 +71,10 @@ public static class Program
         return context.Database.SqlQueryRaw<int>(sql);
     }
 
+    // EFL2010 — blocking on the task returned by an EF async method.
+    public static int BlockingOnEfTask(BlogContext context) =>
+        context.Blogs.AsNoTracking().CountAsync().Result;
+
     // EFL3003 — ExecuteDelete on a whole DbSet: DELETE without WHERE.
     public static int UnfilteredBulkDelete(BlogContext context) =>
         context.Blogs.ExecuteDelete();

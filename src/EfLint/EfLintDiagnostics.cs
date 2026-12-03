@@ -28,6 +28,7 @@ public static class EfLintDiagnostics
     public const string IncludeWithProjectionId = "EFL2006";
     public const string StringComparisonInQueryId = "EFL2007";
     public const string RedundantUpdateAttachId = "EFL2008";
+    public const string BlockingOnEfTaskId = "EFL2010";
 
     public static readonly DiagnosticDescriptor RawSqlInjection = new(
         id: RawSqlInjectionId,
@@ -58,6 +59,16 @@ public static class EfLintDiagnostics
         isEnabledByDefault: true,
         description: "ExecuteDelete and ExecuteUpdate called directly on a DbSet translate to a DELETE or UPDATE statement without a WHERE clause, which changes every row of the table.",
         helpLinkUri: Help(UnfilteredBulkWriteId));
+
+    public static readonly DiagnosticDescriptor BlockingOnEfTask = new(
+        id: BlockingOnEfTaskId,
+        title: "Blocking wait on an EF Core async operation",
+        messageFormat: "'{0}' blocks on the task returned by '{1}'; await it, or call the synchronous method in synchronous code",
+        category: "Correctness",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Task.Result, Task.Wait() and GetAwaiter().GetResult() block the calling thread until the EF Core operation finishes. This holds a thread-pool thread for the whole database round-trip and can deadlock under a synchronization context.",
+        helpLinkUri: Help(BlockingOnEfTaskId));
 
     public static readonly DiagnosticDescriptor SyncOverAsync = new(
         id: SyncOverAsyncId,

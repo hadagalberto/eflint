@@ -61,6 +61,7 @@ dotnet build -p:EfLintEnabled=false
 | EFL2006 | Correção | `Include` ignorado após projeção com `Select` | ✅ | [EFL2006](docs/rules/EFL2006.md) |
 | EFL2007 | Correção | Comparação de strings não sargável em consulta EF | — | [EFL2007](docs/rules/EFL2007.md) |
 | EFL2008 | Correção | `Update`/`Attach` redundante em entidade já rastreada | — | [EFL2008](docs/rules/EFL2008.md) |
+| EFL2010 | Correção | `.Result`, `.Wait()` ou `.GetAwaiter().GetResult()` em uma chamada assíncrona do EF | — | [EFL2010](docs/rules/EFL2010.md) |
 | EFL3001 | Segurança | SQL bruto construído com interpolação ou concatenação de valores não constantes (injeção de SQL) | ✅ | [EFL3001](docs/rules/EFL3001.md) |
 | EFL3002 | Segurança | SQL interpolado achatado em `string` antes de chegar a uma API de SQL bruto | — | [EFL3002](docs/rules/EFL3002.md) |
 | EFL3003 | Segurança | `ExecuteDelete`/`ExecuteUpdate` em um `DbSet` inteiro, sem `Where` | — | [EFL3003](docs/rules/EFL3003.md) |

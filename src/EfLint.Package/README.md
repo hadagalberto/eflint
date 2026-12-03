@@ -56,6 +56,7 @@ dotnet build -p:EfLintEnabled=false
 | EFL2006 | Correctness | `Include` ignored after a `Select` projection. |
 | EFL2007 | Correctness | Non-sargable string comparison inside an EF query. |
 | EFL2008 | Correctness | Redundant `Update`/`Attach` on an already tracked entity. |
+| EFL2010 | Correctness | `.Result`, `.Wait()` or `.GetAwaiter().GetResult()` on an EF async call. |
 | EFL3001 | Security | Raw SQL built from interpolated or concatenated non-constant values (SQL injection). |
 | EFL3002 | Security | Interpolated SQL flattened into a `string` before being passed to a raw SQL API. |
 | EFL3003 | Security | `ExecuteDelete`/`ExecuteUpdate` on a whole `DbSet` with no `Where`. |
