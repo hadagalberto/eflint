@@ -7,6 +7,32 @@ namespace EfLint.Tests.Performance;
 
 public class MultipleIncludesSplitQueryAnalyzerTests
 {
+    // https://learn.microsoft.com/ef/core/querying/single-split-queries
+    // Assigning an IQueryable to a local does not execute it or lose its Include.
+    [Fact]
+    public Task TwoCollectionIncludesAcrossLocal_Reports() => VerifyAsync("""
+        public class Sample
+        {
+            public object M(BloggingContext db)
+            {
+                var query = db.Blogs.Include(b => b.Posts);
+                return query.{|EFL1010:Include|}(b => b.Tags).ToList();
+            }
+        }
+        """);
+
+    [Fact]
+    public Task SplitQueryAcrossLocal_NoDiagnostic() => VerifyAsync("""
+        public class Sample
+        {
+            public object M(BloggingContext db)
+            {
+                var query = db.Blogs.AsSplitQuery();
+                return query.Include(b => b.Posts).Include(b => b.Tags).ToList();
+            }
+        }
+        """);
+
     private const string Model = """
         public class Post { public int Id { get; set; } }
         public class Tag { public int Id { get; set; } }

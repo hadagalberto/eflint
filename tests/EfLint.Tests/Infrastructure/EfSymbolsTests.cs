@@ -45,7 +45,7 @@ public class EfSymbolsTests
     [Fact]
     public async Task WithoutEfCoreReference_NoOp()
     {
-        var compilation = await CreateCompilationAsync(ReferenceAssemblies.Net.Net80);
+        var compilation = await CreateCompilationAsync(EfLintTestResources.Net80);
         var symbols = EfSymbols.Create(compilation);
 
         Assert.False(symbols.HasEntityFrameworkCore);

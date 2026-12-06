@@ -9,6 +9,7 @@ using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 using EfLint.Infrastructure;
 
@@ -33,7 +34,8 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)
     {
         var root = await context.Document.GetSyntaxRootAsync(context.CancellationToken).ConfigureAwait(false);
-        if (root is null)
+        var model = await context.Document.GetSemanticModelAsync(context.CancellationToken).ConfigureAwait(false);
+        if (root is null || model is null)
         {
             return;
         }
@@ -52,7 +54,8 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
                 || !TryGetMethodName(invocation.Expression, out var rawName)
                 || !RawSqlMethodNames.TryGetSafeName(rawName, out var safeName)
                 || safeName is null
-                || !CanConvert(sqlArgument.Expression))
+                || !HasCompatibleArguments(invocation, model, context.CancellationToken)
+                || !TryBuildFixedContents(sqlArgument.Expression, model, context.CancellationToken, out _))
             {
                 continue;
             }
@@ -85,8 +88,7 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
         if (sqlArgument is null
             || !TryGetMethodName(invocation.Expression, out var rawName)
             || !RawSqlMethodNames.TryGetSafeName(rawName, out var safeName)
-            || safeName is null
-            || !CanConvert(sqlArgument.Expression))
+            || safeName is null)
         {
             return document;
         }
@@ -103,7 +105,8 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
         bool addImport = true)
     {
         var root = await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
-        if (root is null)
+        var model = await document.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
+        if (root is null || model is null)
         {
             return document;
         }
@@ -121,7 +124,8 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
             return document;
         }
 
-        if (!TryBuildFixedContents(argument.Expression, out var contents))
+        if (!HasCompatibleArguments(currentInvocation, model, cancellationToken)
+            || !TryBuildFixedContents(argument.Expression, model, cancellationToken, out var contents))
         {
             return document;
         }
@@ -180,17 +184,29 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
         return invocation.ArgumentList.Arguments.Count > 0 ? invocation.ArgumentList.Arguments[0] : null;
     }
 
-    /// <summary>
-    /// True only when the SQL text can be converted without changing what the
-    /// parameters mean. A quoted interpolation hole must have its SQL quotes
-    /// removed (otherwise the quotes become part of the parameter value), and an
-    /// ambiguous quote shape must suppress the fix entirely.
-    /// </summary>
-    private static bool CanConvert(ExpressionSyntax expression) =>
-        TryBuildFixedContents(expression, out _);
+    private static bool HasCompatibleArguments(InvocationExpressionSyntax invocation, SemanticModel model, CancellationToken cancellationToken)
+    {
+        if (model.GetOperation(invocation, cancellationToken) is not IInvocationOperation call)
+        {
+            return false;
+        }
+
+        foreach (var argument in call.Arguments)
+        {
+            if (argument.Parameter?.Name == "parameters"
+                && argument is not { IsImplicit: true, Value: IArrayCreationOperation { Initializer.ElementValues.Length: 0 } })
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool TryBuildFixedContents(
         ExpressionSyntax expression,
+        SemanticModel model,
+        CancellationToken cancellationToken,
         out SyntaxList<InterpolatedStringContentSyntax> contents)
     {
         contents = default;
@@ -206,7 +222,7 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
                     case InterpolatedStringTextSyntax text:
                         segments.Add(SqlSegment.ForText(text.TextToken.ValueText ?? string.Empty, text));
                         break;
-                    case InterpolationSyntax hole:
+                    case InterpolationSyntax { AlignmentClause: null, FormatClause: null } hole:
                         segments.Add(SqlSegment.ForHole(hole));
                         break;
                     default:
@@ -217,7 +233,7 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
         else if (IsStringConcatenation(unwrapped))
         {
             var parts = new List<ExpressionSyntax>();
-            FlattenConcatenation(unwrapped, parts);
+            FlattenConcatenation(unwrapped, parts, model, cancellationToken);
             foreach (var part in parts)
             {
                 if (part is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression))
@@ -404,17 +420,24 @@ public sealed class RawSqlToFormattableStringCodeFixProvider : CodeFixProvider
         public static SqlSegment ForHole(SyntaxNode source) => new(true, string.Empty, source);
     }
 
-    private static void FlattenConcatenation(ExpressionSyntax expression, List<ExpressionSyntax> parts)
+    private static void FlattenConcatenation(ExpressionSyntax expression, List<ExpressionSyntax> parts,
+        SemanticModel model, CancellationToken cancellationToken)
     {
-        var unwrapped = Unparen(expression);
-        if (unwrapped is BinaryExpressionSyntax binary && binary.IsKind(SyntaxKind.AddExpression))
+        var pending = new Stack<ExpressionSyntax>();
+        pending.Push(expression);
+        while (pending.Count > 0)
         {
-            FlattenConcatenation(binary.Left, parts);
-            FlattenConcatenation(binary.Right, parts);
-        }
-        else
-        {
-            parts.Add(unwrapped);
+            var current = Unparen(pending.Pop());
+            if (current is BinaryExpressionSyntax binary && binary.IsKind(SyntaxKind.AddExpression)
+                && model.GetOperation(binary, cancellationToken) is IBinaryOperation { OperatorMethod: null, Type.SpecialType: SpecialType.System_String })
+            {
+                pending.Push(binary.Right);
+                pending.Push(binary.Left);
+            }
+            else
+            {
+                parts.Add(current);
+            }
         }
     }
 

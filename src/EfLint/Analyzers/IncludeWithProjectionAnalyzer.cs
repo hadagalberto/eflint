@@ -48,14 +48,26 @@ public sealed class IncludeWithProjectionAnalyzer : DiagnosticAnalyzer
         var hasThenInclude = false;
         IInvocationOperation? projection = null;
         IOperation current = invocation;
-        while (current.Parent is not null)
+        while (current.Parent is { } ancestor)
         {
-            current = current.Parent;
-            if (current is not IInvocationOperation parent)
+            if (ancestor is IConversionOperation or IParenthesizedOperation)
             {
+                current = ancestor;
                 continue;
             }
 
+            var parent = ancestor switch
+            {
+                IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation consumer } => consumer,
+                IInvocationOperation consumer when ReferenceEquals(consumer.Instance, current) => consumer,
+                _ => null,
+            };
+            if (parent is null || !symbols.IsQueryableType(parent.Type))
+            {
+                break;
+            }
+
+            current = parent;
             if (QueryChain.IsQueryOperatorNamed(parent.TargetMethod, symbols, "ThenInclude"))
             {
                 hasThenInclude = true;
@@ -103,35 +115,22 @@ public sealed class IncludeWithProjectionAnalyzer : DiagnosticAnalyzer
     {
         foreach (var argument in projection.Arguments)
         {
+            if (projection.TargetMethod.Name == "SelectMany" && argument.Parameter?.Name != "resultSelector")
+            {
+                continue;
+            }
+
             if (RawSqlHelpers.Unwrap(argument.Value) is IAnonymousFunctionOperation lambda
                 && lambda.Syntax is LambdaExpressionSyntax lambdaSyntax
-                && TryGetParameterName(lambdaSyntax, out var parameterName)
+                && lambda.Symbol.Parameters.Length > 0
                 && lambdaSyntax.Body is ExpressionSyntax body
-                && ExpressionPreservesEntity(body, parameterName))
+                && ExpressionPreservesEntity(body, lambda.Symbol.Parameters[0].Name))
             {
                 return true;
             }
         }
 
         return false;
-    }
-
-    private static bool TryGetParameterName(LambdaExpressionSyntax lambda, out string name)
-    {
-        switch (lambda)
-        {
-            case SimpleLambdaExpressionSyntax simple:
-                name = simple.Parameter.Identifier.ValueText;
-                return true;
-
-            case ParenthesizedLambdaExpressionSyntax parenthesized when parenthesized.ParameterList.Parameters.Count == 1:
-                name = parenthesized.ParameterList.Parameters[0].Identifier.ValueText;
-                return true;
-
-            default:
-                name = string.Empty;
-                return false;
-        }
     }
 
     private static bool ExpressionPreservesEntity(ExpressionSyntax expression, string parameterName)

@@ -56,7 +56,7 @@ public sealed class PaginationWithoutOrderByAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        if (HasOrderingInChain(invocation, symbols))
+        if (WalkSourcesForOrderBy(source, symbols))
         {
             return;
         }
@@ -73,29 +73,16 @@ public sealed class PaginationWithoutOrderByAnalyzer : DiagnosticAnalyzer
             method.Name));
     }
 
-    private static bool HasOrderingInChain(IInvocationOperation invocation, EfSymbols symbols)
-    {
-        return WalkSourcesForOrderBy(invocation, symbols)
-            || WalkParentsForOrderBy(invocation, symbols);
-    }
-
     /// <summary>Walks down through the receiver chain looking for an ordering operator.</summary>
     private static bool WalkSourcesForOrderBy(IOperation operation, EfSymbols symbols)
     {
         var current = RawSqlHelpers.Unwrap(operation);
         for (var depth = 0; depth < MaxChainDepth; depth++)
         {
-            // A query staged in a local must be followed to its initializer/assignment
-            // before the receiver chain can be inspected for OrderBy.
-            var localValue = FollowLocal(current);
-            if (localValue is not null)
+            if (QueryChain.TryGetLocalValue(current, out var localValue))
             {
-                current = localValue;
-                // The value may be another local; re-run the checks on it.
-                if (current is not IInvocationOperation)
-                {
-                    continue;
-                }
+                current = RawSqlHelpers.Unwrap(localValue!);
+                continue;
             }
 
             if (current is not IInvocationOperation invocation)
@@ -103,9 +90,14 @@ public sealed class PaginationWithoutOrderByAnalyzer : DiagnosticAnalyzer
                 return false;
             }
 
-            if (IsOrderingOperator(invocation, symbols))
+            if (QueryChain.IsOrderingOperator(invocation.TargetMethod, symbols))
             {
                 return true;
+            }
+
+            if (QueryChain.ResetsOrdering(invocation.TargetMethod, symbols))
+            {
+                return false;
             }
 
             var source = GetSource(invocation, symbols);
@@ -120,69 +112,10 @@ public sealed class PaginationWithoutOrderByAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    /// <summary>Walks up through enclosing invocations that consume this query.</summary>
-    private static bool WalkParentsForOrderBy(IOperation operation, EfSymbols symbols)
-    {
-        IOperation current = operation;
-        for (var depth = 0; depth < MaxChainDepth && current.Parent is not null; depth++)
-        {
-            if (current.Parent is not IInvocationOperation parent)
-            {
-                return false;
-            }
-
-            var consumesCurrent = ReferenceEquals(parent.Instance, current)
-                || parent.Arguments.Any(argument => ReferenceEquals(argument.Value, current));
-            if (!consumesCurrent)
-            {
-                return false;
-            }
-
-            if (IsOrderingOperator(parent, symbols))
-            {
-                return true;
-            }
-
-            current = parent;
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Resolves a local reference to the last value assigned to it before this use,
-    /// mirroring QueryChain's local handling so staging a query in a variable does
-    /// not hide an existing OrderBy from the pagination check.
-    /// </summary>
-    private static IOperation? FollowLocal(IOperation operation)
-    {
-        if (RawSqlHelpers.Unwrap(operation) is not ILocalReferenceOperation local)
-        {
-            return null;
-        }
-
-        var body = EfOperationHelpers.FindEnclosingFunction(local);
-        if (body is null)
-        {
-            return null;
-        }
-
-        var value = EfOperationHelpers.FindLastValueForSymbol(body, local.Local, local.Syntax.SpanStart);
-        return value is null ? null : RawSqlHelpers.Unwrap(value);
-    }
-
     private static IOperation? GetSource(IInvocationOperation invocation, EfSymbols symbols)
     {
         return invocation.Instance
             ?? invocation.Arguments.FirstOrDefault(argument => symbols.IsQueryableType(argument.Parameter?.Type))?.Value;
-    }
-
-    private static bool IsOrderingOperator(IInvocationOperation invocation, EfSymbols symbols)
-    {
-        return QueryChain.IsQueryOperatorNamed(invocation.TargetMethod, symbols, "OrderBy")
-            || QueryChain.IsQueryOperatorNamed(invocation.TargetMethod, symbols, "OrderByDescending")
-            || QueryChain.IsQueryOperatorNamed(invocation.TargetMethod, symbols, "ThenBy")
-            || QueryChain.IsQueryOperatorNamed(invocation.TargetMethod, symbols, "ThenByDescending");
     }
 
     private static Location GetNameLocation(IInvocationOperation invocation)

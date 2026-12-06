@@ -8,6 +8,24 @@ namespace EfLint.Tests.Correctness;
 
 public class MissingCancellationTokenCodeFixTests
 {
+    // The cancellation overload takes the complete key array as its first argument.
+    // https://learn.microsoft.com/dotnet/api/microsoft.entityframeworkcore.dbset-1.findasync
+    [Fact]
+    public Task FindAsync_UsesKeyArrayAndEscapesTokenName() =>
+        EfLintTestResources.VerifyCodeFixAsync<MissingCancellationTokenAnalyzer, MissingCancellationTokenCodeFixProvider>(
+            """
+            public class Sample
+            {
+                public async Task<Blog> M(BlogContext db, CancellationToken @class) => await db.Blogs.{|EFL2002:FindAsync|}(1);
+            }
+            """,
+            """
+            public class Sample
+            {
+                public async Task<Blog> M(BlogContext db, CancellationToken @class) => await db.Blogs.FindAsync(new object[] { 1 }, @class);
+            }
+            """);
+
     [Fact]
     public async Task ToListAsync_PassesParameter()
     {

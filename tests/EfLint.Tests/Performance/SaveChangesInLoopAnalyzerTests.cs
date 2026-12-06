@@ -8,6 +8,24 @@ namespace EfLint.Tests.Performance;
 public class SaveChangesInLoopAnalyzerTests
 {
     [Fact]
+    public Task DeferredSaveDeclaredInLoop_NoDiagnostic() =>
+        EfLintTestResources.VerifyAnalyzerAsync<SaveChangesInLoopAnalyzer>("""
+            public class Sample
+            {
+                public void M(BlogContext db, Blog[] blogs)
+                {
+                    Action save = () => { };
+                    foreach (var blog in blogs)
+                    {
+                        db.Add(blog);
+                        save = () => db.SaveChanges();
+                    }
+                    save();
+                }
+            }
+            """);
+
+    [Fact]
     public async Task ForeachWithSaveChanges_Reports()
     {
         await VerifyAsync("""

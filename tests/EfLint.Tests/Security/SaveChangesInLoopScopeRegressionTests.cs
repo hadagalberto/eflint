@@ -54,7 +54,7 @@ public class SaveChangesInLoopScopeRegressionTests
     {
         // Hand-derived: 'ctx' is declared inside the foreach body and is out of
         // scope immediately after it, so moving the call cannot compile.
-        Assert.Equal(0, await CodeFixOfferProbe.CountAsync<SaveChangesInLoopAnalyzer, SaveChangesInLoopCodeFixProvider>(
+        Assert.Equal(0, await CodeFixProbe.CountOffersAsync<SaveChangesInLoopAnalyzer, SaveChangesInLoopCodeFixProvider>(
             LoopLocalContextCode,
             EfLintDiagnostics.SaveChangesInLoopId));
     }

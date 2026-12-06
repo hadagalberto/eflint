@@ -7,6 +7,25 @@ namespace EfLint.Tests.Performance;
 
 public class PaginationWithoutOrderByAnalyzerTests
 {
+    // https://learn.microsoft.com/ef/core/querying/pagination orders the input to Skip/Take.
+    // Sorting the chosen page afterwards cannot determine which rows were chosen.
+    [Fact]
+    public Task TakeBeforeOrderBy_Reports() => VerifyAsync("""
+        public class Sample
+        {
+            public object M(BlogContext db) => db.Blogs.{|EFL1006:Take|}(2).OrderBy(b => b.Id).ToList();
+        }
+        """);
+
+    // Queryable.Distinct returns an unordered sequence (Microsoft Learn API reference).
+    [Fact]
+    public Task EarlierOrderingDiscardedByDistinct_Reports() => VerifyAsync("""
+        public class Sample
+        {
+            public object M(BlogContext db) => db.Blogs.OrderBy(b => b.Id).Distinct().{|EFL1006:Take|}(2).ToList();
+        }
+        """);
+
     [Fact]
     public async Task SkipAndTake_ReportsBoth()
     {

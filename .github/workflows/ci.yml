@@ -2,18 +2,20 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 env:
   # Directory.Build.props turns on ContinuousIntegrationBuild when CI is true; set it
   # explicitly so the packed nupkg is always built that way.
   CI: true
   DOTNET_NOLOGO: true
+  DOTNET_PROCESSOR_COUNT: 4
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
 
 jobs:
   build-and-test:
+    timeout-minutes: 15
     # Source files are checked out as LF on every platform (.gitattributes), and every
     # code-fix snapshot is verified with LF and CRLF input, so all jobs must agree.
     strategy:
@@ -22,16 +24,22 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The repository builds with the .NET 8 SDK (global.json). The .NET 10 SDK is needed
       # by the packed-package tests that build net10.0 consumers against EF Core 10.
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
             8.0.x
             10.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: ${{ runner.os }}-nuget-${{ hashFiles('global.json', '**/*.csproj', 'Directory.Build.props', '.github/workflows/ci.yml') }}
 
       - name: Restore
         run: dotnet restore EfLint.sln
@@ -41,7 +49,7 @@ jobs:
       # SampleWarningConfigurationTests), so even a direct -warnaserror build of the sample
       # keeps its intentional EFL diagnostics as warnings.
       - name: Build (warnings as errors)
-        run: dotnet build -warnaserror
+        run: dotnet build --no-restore -warnaserror
 
       - name: Test
         run: dotnet test --no-build --nologo
@@ -51,7 +59,7 @@ jobs:
 
       - name: Upload package
         if: matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: eflint-nupkg
           path: artifacts/*.nupkg
@@ -61,6 +69,7 @@ jobs:
   # sample against it, applies the code fixes with `dotnet format analyzers` and rebuilds.
   # See tests/consumer-smoke/run.sh.
   consumer-smoke:
+    timeout-minutes: 15
     name: consumer-smoke (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -88,23 +97,54 @@ jobs:
             efcore: 10.0.*
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # 8.0.x packs the repository (global.json); the matrix SDK builds the consumer.
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
             8.0.x
             ${{ matrix.sdk }}
+            10.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: ${{ runner.os }}-consumer-${{ matrix.framework }}-${{ matrix.efcore }}-${{ hashFiles('global.json', '**/*.csproj', 'Directory.Build.props', '.github/workflows/ci.yml') }}
 
       - name: Pack
         run: >-
           dotnet pack src/EfLint.Package/EfLint.Package.csproj -c Release --nologo -o nupkg
           -p:VersionSuffix=ci.${{ github.run_number }}.${{ github.run_attempt }}
 
+      - name: Restore smoke test dependencies
+        id: smoke-dependencies
+        env:
+          SMOKE_SDK_VERSION: ${{ matrix.global-sdk }}
+          SMOKE_SDK_ROLL_FORWARD: ${{ matrix.roll-forward }}
+          SMOKE_FRAMEWORK: ${{ matrix.framework }}
+          SMOKE_EFCORE: ${{ matrix.efcore }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/consumer-dependencies"
+          cd "$RUNNER_TEMP/consumer-dependencies"
+          printf '{"sdk":{"version":"%s","rollForward":"%s"}}\n' "$SMOKE_SDK_VERSION" "$SMOKE_SDK_ROLL_FORWARD" > global.json
+          printf '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>%s</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="%s"/></ItemGroup></Project>\n' "$SMOKE_FRAMEWORK" "$SMOKE_EFCORE" > Dependencies.csproj
+          timeout --kill-after=5s 120s dotnet restore -v:q > restore.log 2>&1 || { head -c 65536 restore.log; exit 1; }
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          packages = json.loads(Path('obj/project.assets.json').read_text())['libraries']
+          version = next(key.split('/')[1] for key in packages if key.startswith('Microsoft.EntityFrameworkCore.Sqlite/'))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print(f'version={version}', file=output)
+          PY
+
       - name: Consumer smoke test
         env:
           SMOKE_SDK_VERSION: ${{ matrix.global-sdk }}
           SMOKE_SDK_ROLL_FORWARD: ${{ matrix.roll-forward }}
-        run: bash tests/consumer-smoke/run.sh nupkg "$RUNNER_TEMP/consumer" "${{ matrix.framework }}" "${{ matrix.efcore }}"
+          SMOKE_EFCORE: ${{ steps.smoke-dependencies.outputs.version }}
+        run: bash tests/consumer-smoke/run.sh nupkg "$RUNNER_TEMP/consumer" "${{ matrix.framework }}" "$SMOKE_EFCORE"

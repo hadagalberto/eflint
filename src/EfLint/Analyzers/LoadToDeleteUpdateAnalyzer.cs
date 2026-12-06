@@ -52,7 +52,8 @@ public sealed class LoadToDeleteUpdateAnalyzer : DiagnosticAnalyzer
         }
 
         var instance = invocation.Instance is null ? null : RawSqlHelpers.Unwrap(invocation.Instance);
-        if (instance is null || !symbols.IsDbSetType(instance.Type) || invocation.Arguments.Length == 0)
+        if (instance is null || (!symbols.IsDbSetType(method.ContainingType) && !symbols.IsDbContextType(method.ContainingType))
+            || invocation.Arguments.Length == 0)
         {
             return;
         }
@@ -119,15 +120,12 @@ public sealed class LoadToDeleteUpdateAnalyzer : DiagnosticAnalyzer
         }
 
         var method = materialization.TargetMethod;
-        if (method.Name == "Find")
+        if (method.Name is "Find" or "FindAsync")
         {
-            if (!symbols.IsDbSetType(materialization.Instance?.Type)
-                && !symbols.IsDbContextType(materialization.Instance?.Type))
-            {
-                return false;
-            }
+            return symbols.IsDbSetType(method.ContainingType) || symbols.IsDbContextType(method.ContainingType);
         }
-        else if (!QueryChain.IsMaterializer(method, symbols))
+
+        if (!QueryChain.IsMaterializer(method, symbols))
         {
             return false;
         }

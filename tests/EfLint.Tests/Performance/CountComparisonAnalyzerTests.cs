@@ -7,6 +7,27 @@ namespace EfLint.Tests.Performance;
 
 public class CountComparisonAnalyzerTests
 {
+    // For nonnegative counts, 0 != count is exactly the existence predicate.
+    [Fact]
+    public Task ZeroNotEqualToCount_Reports() =>
+        EfLintTestResources.VerifyAnalyzerAsync<CountComparisonAnalyzer>("""
+            public class Sample
+            {
+                public bool M(BlogContext db) => 0 != db.Blogs.{|EFL1002:Count|}();
+            }
+            """);
+
+    // https://learn.microsoft.com/dotnet/csharp/language-reference/builtin-types/numeric-conversions
+    // In an unchecked context, narrowing 256 to byte produces zero even though a row exists.
+    [Fact]
+    public Task NarrowedCount_NoDiagnostic() =>
+        EfLintTestResources.VerifyAnalyzerAsync<CountComparisonAnalyzer>("""
+            public class Sample
+            {
+                public bool M(BlogContext db) => unchecked((byte)db.Blogs.Count()) != 0;
+            }
+            """);
+
     [Fact]
     public async Task CountGreaterThanZero_Reports()
     {

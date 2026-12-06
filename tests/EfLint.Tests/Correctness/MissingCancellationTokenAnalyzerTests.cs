@@ -284,14 +284,16 @@ public class MissingCancellationTokenAnalyzerTests
     }
 
     [Fact]
-    public async Task FindAsync_ParamsOnlyOverload_NoDiagnostic()
+    public async Task FindAsync_ParamsOnlyOverload_Reports()
     {
         await EfLintTestResources.VerifyAnalyzerAsync<MissingCancellationTokenAnalyzer>("""
             public class Sample
             {
                 public async Task<Blog> M(BlogContext db, CancellationToken ct)
                 {
-                    return await db.FindAsync<Blog>(1);
+                    // EF Core has a FindAsync overload with a separate cancellation token.
+                    // https://learn.microsoft.com/dotnet/api/microsoft.entityframeworkcore.dbcontext.findasync
+                    return await db.{|EFL2002:FindAsync<Blog>|}(1);
                 }
             }
             """);

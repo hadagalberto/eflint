@@ -17,8 +17,6 @@
 
   <ItemGroup>
     <ProjectReference Include="../EfLint/EfLint.csproj" />
-    <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
-    <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
   </ItemGroup>
 
 </Project>

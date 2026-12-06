@@ -51,7 +51,7 @@ public sealed class ClientEvaluationAnalyzer : DiagnosticAnalyzer
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod;
 
-        if (!EfOperationHelpers.IsUserDefinedMethod(method)
+        if ((!EfOperationHelpers.IsUserDefinedMethod(method) && !IsUnmappedBclMethod(method, symbols))
             || symbols.HasDbFunctionAttribute(method))
         {
             return;
@@ -98,6 +98,40 @@ public sealed class ClientEvaluationAnalyzer : DiagnosticAnalyzer
             EfLintDiagnostics.ClientEvaluation,
             location,
             method.Name));
+    }
+
+    private static bool IsUnmappedBclMethod(IMethodSymbol method, EfSymbols symbols)
+    {
+        // Keep known provider translations and the string comparisons covered by EFL2007.
+        // https://learn.microsoft.com/ef/core/providers/sql-server/functions
+        // https://learn.microsoft.com/ef/core/providers/sqlite/functions
+        // https://www.npgsql.org/efcore/mapping/translations.html
+        var type = method.ContainingType;
+        var name = method.Name;
+        if (type.SpecialType == SpecialType.System_String)
+        {
+            return name is not ("Compare" or "CompareTo" or "Concat" or "Contains" or "EndsWith" or "Equals"
+                or "IndexOf" or "IsNullOrEmpty" or "IsNullOrWhiteSpace" or "Join" or "LastIndexOf"
+                or "PadLeft" or "PadRight" or "Replace" or "StartsWith" or "Substring" or "ToLower"
+                or "ToLowerInvariant" or "ToUpper" or "ToUpperInvariant" or "ToString" or "Trim" or "TrimEnd" or "TrimStart");
+        }
+
+        if (type.SpecialType == SpecialType.System_DateTime)
+        {
+            return name is not ("Add" or "AddDays" or "AddHours" or "AddMilliseconds" or "AddMinutes" or "AddMonths"
+                or "AddSeconds" or "AddTicks" or "AddYears" or "Compare" or "CompareTo" or "Equals" or "SpecifyKind"
+                or "Subtract" or "ToLocalTime" or "ToString" or "ToUniversalTime");
+        }
+
+        if (SymbolEqualityComparer.Default.Equals(type, symbols.Math)
+            || SymbolEqualityComparer.Default.Equals(type, symbols.MathF))
+        {
+            return name is not ("Abs" or "Acos" or "Acosh" or "Asin" or "Asinh" or "Atan" or "Atan2" or "Atanh"
+                or "Ceiling" or "Clamp" or "Cos" or "Cosh" or "Exp" or "Floor" or "Log" or "Log2" or "Log10"
+                or "Max" or "Min" or "Pow" or "Round" or "Sign" or "Sin" or "Sinh" or "Sqrt" or "Tan" or "Tanh" or "Truncate");
+        }
+
+        return false;
     }
 
     private static bool DependsOnRow(IInvocationOperation invocation, List<IAnonymousFunctionOperation> rowLambdas)
@@ -221,9 +255,15 @@ public sealed class ClientEvaluationAnalyzer : DiagnosticAnalyzer
                 return true;
             }
 
-            // A further query operator (Where, OrderBy, ...) means the projection is
-            // still composed into SQL; a materializer or other consumer ends the query.
-            return !QueryChain.IsEfQuery(owner, symbols);
+            // A subsequent predicate consumes the projected value in SQL even
+            // when the operator is terminal, for example First(predicate).
+            // Aggregate operators likewise consume the value without a predicate.
+            return !QueryChain.IsEfQuery(owner, symbols)
+                && !(QueryChain.IsMaterializer(owner.TargetMethod, symbols)
+                    && (owner.TargetMethod.Name is "Sum" or "SumAsync" or "Min" or "MinAsync"
+                        or "Max" or "MaxAsync" or "Average" or "AverageAsync" or "All" or "AllAsync"
+                        or "Contains" or "ContainsAsync"
+                        || owner.Arguments.Any(argument => argument.Parameter?.Name == "predicate")));
         }
 
         return true;

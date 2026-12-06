@@ -15,6 +15,34 @@ namespace EfLint.Tests.Infrastructure;
 public class QueryChainTests
 {
     [Fact]
+    public async Task ConditionalQueryTraversal_HasSharedBudget()
+    {
+        // The EF root is beyond the traversal budget in the second initializer.
+        // Each of the 160 conditions and its non-EF branch costs at least one step.
+        var nested = string.Concat(Enumerable.Repeat("choice ? unrelated : ", 160)) + "db.Blogs";
+        var (compilation, model) = await CreateModelAsync(EfLintTestResources.WithModel($$"""
+            public class Sample
+            {
+                public void M(BlogContext db, IQueryable<Blog> unrelated, bool choice)
+                {
+                    var normal = choice ? unrelated : db.Blogs;
+                    var deep = {{nested}};
+                }
+            }
+            """));
+        Assert.Empty(compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var symbols = EfSymbols.Create(compilation);
+        var initializers = model.SyntaxTree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>()
+            .Where(variable => variable.Identifier.ValueText is "normal" or "deep")
+            .Select(variable => model.GetOperation(variable.Initializer!.Value)!).ToArray();
+
+        Assert.True(QueryChain.IsEfQuery(initializers[0], symbols));
+        Assert.NotNull(QueryChain.FindContextRoot(initializers[0], symbols));
+        Assert.False(QueryChain.IsEfQuery(initializers[1], symbols));
+        Assert.Null(QueryChain.FindContextRoot(initializers[1], symbols));
+    }
+
+    [Fact]
     public async Task DbSetAndQueryOperators_AreEfQueries_NonEfQueryIsNot()
     {
         const string source = """

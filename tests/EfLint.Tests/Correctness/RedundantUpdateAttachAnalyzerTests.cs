@@ -7,6 +7,37 @@ namespace EfLint.Tests.Correctness;
 
 public class RedundantUpdateAttachAnalyzerTests
 {
+    // https://learn.microsoft.com/ef/core/querying/tracking#no-tracking-queries
+    // Both no-tracking operators leave the entity detached from the context.
+    [Theory]
+    [InlineData("AsNoTracking")]
+    [InlineData("AsNoTrackingWithIdentityResolution")]
+    public Task NoTrackingQueryThenAttach_NoDiagnostic(string method) =>
+        EfLintTestResources.VerifyAnalyzerAsync<RedundantUpdateAttachAnalyzer>($$"""
+            public class Sample
+            {
+                public void M(BlogContext db)
+                {
+                    var query = db.Blogs.{{method}}();
+                    var blog = query.Single();
+                    db.Attach(blog);
+                }
+            }
+            """);
+
+    [Fact]
+    public Task AsTrackingOverridesEarlierAsNoTracking_Reports() =>
+        EfLintTestResources.VerifyAnalyzerAsync<RedundantUpdateAttachAnalyzer>("""
+            public class Sample
+            {
+                public void M(BlogContext db)
+                {
+                    var blog = db.Blogs.AsNoTracking().AsTracking().Single();
+                    db.{|EFL2008:Attach|}(blog);
+                }
+            }
+            """);
+
     [Fact]
     public async Task FirstThenUpdate_Reports()
     {

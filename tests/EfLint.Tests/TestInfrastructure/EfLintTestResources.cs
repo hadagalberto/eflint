@@ -12,11 +12,14 @@ internal static class EfLintTestResources
     /// <summary>Every line ending a code fix must be able to preserve.</summary>
     private static readonly string[] LineEndings = { "\n", "\r\n" };
 
-    public static readonly ReferenceAssemblies EfCore = ReferenceAssemblies.Net.Net80.AddPackages(
+    public static readonly ReferenceAssemblies Net80 = ReferenceAssemblies.Net.Net80
+        .WithNuGetConfigFilePath(DotNetRunner.OfflineNuGetConfig);
+
+    public static readonly ReferenceAssemblies EfCore = Net80.AddPackages(
         ImmutableArray.Create(new Microsoft.CodeAnalysis.Testing.PackageIdentity("Microsoft.EntityFrameworkCore.Relational", "8.0.11")));
 
     /// <summary>EF Core plus the lazy-loading proxies package (UseLazyLoadingProxies).</summary>
-    public static readonly ReferenceAssemblies EfCoreWithProxies = ReferenceAssemblies.Net.Net80.AddPackages(
+    public static readonly ReferenceAssemblies EfCoreWithProxies = Net80.AddPackages(
         ImmutableArray.Create(
             new Microsoft.CodeAnalysis.Testing.PackageIdentity("Microsoft.EntityFrameworkCore.Relational", "8.0.11"),
             new Microsoft.CodeAnalysis.Testing.PackageIdentity("Microsoft.EntityFrameworkCore.Proxies", "8.0.11")));

@@ -7,6 +7,26 @@ namespace EfLint.Tests.Correctness;
 
 public class IncludeWithProjectionAnalyzerTests
 {
+    // The result selector retains the original Blog and therefore its eager-loaded
+    // collection. See https://learn.microsoft.com/ef/core/querying/related-data/eager.
+    [Fact]
+    public Task SelectManyResultSelectorRetainsEntity_NoDiagnostic() => VerifyAsync("""
+        public class Sample
+        {
+            public object M(BloggingContext db) => db.Blogs.Include(b => b.Posts)
+                .SelectMany(b => b.Posts, (b, p) => new { Blog = b, PostId = p.Id }).ToList();
+        }
+        """);
+
+    [Fact]
+    public Task ProjectionOutsideMaterialization_DoesNotDiscardInnerInclude() => VerifyAsync("""
+        public class Sample
+        {
+            public object M(BloggingContext db) => db.Blogs.Include(b => b.Posts).ToList()
+                .AsQueryable().Select(b => b.Posts.Count).ToList();
+        }
+        """);
+
     private const string ModelExtension = """
         public class Post
         {
