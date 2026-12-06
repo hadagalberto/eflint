@@ -50,10 +50,10 @@ public sealed class CountComparisonAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeInvocation(OperationAnalysisContext context, EfSymbols symbols)
     {
         var invocation = (IInvocationOperation)context.Operation;
+        // Check the comparison before walking the query chain. Most Count calls
+        // are not compared with zero or one.
         if (!ReplacementNames.TryGetValue(invocation.TargetMethod.Name, out var replacementName)
             || !QueryChain.IsMaterializer(invocation.TargetMethod, symbols)
-            // Cheap syntactic-shape check first: the query-chain walk is far more expensive
-            // and most Count() calls are not compared with zero or one.
             || !IsExistenceComparison(invocation)
             || !IsOnEfQuery(invocation, symbols))
         {
@@ -105,12 +105,13 @@ public sealed class CountComparisonAnalyzer : DiagnosticAnalyzer
         IOperation current = invocation;
         // An awaited CountAsync is wrapped in IAwaitOperation; climb it so the
         // existence comparison sees the same binary shape as the sync Count() case.
-        while (current.Parent is IConversionOperation or IParenthesizedOperation or IAwaitOperation)
+        while (current.Parent is IConversionOperation { IsImplicit: true, OperatorMethod: null }
+            or IParenthesizedOperation or IAwaitOperation)
         {
             current = current.Parent!;
         }
 
-        if (current.Parent is not IBinaryOperation binary)
+        if (current.Parent is not IBinaryOperation { OperatorMethod: null } binary)
         {
             return false;
         }
@@ -141,6 +142,7 @@ public sealed class CountComparisonAnalyzer : DiagnosticAnalyzer
                 || (op == BinaryOperatorKind.NotEquals && constant == 0)
                 || (op == BinaryOperatorKind.GreaterThanOrEqual && constant == 1)
             : (op == BinaryOperatorKind.LessThan && constant == 0)
+                || (op == BinaryOperatorKind.NotEquals && constant == 0)
                 || (op == BinaryOperatorKind.LessThanOrEqual && constant == 1);
     }
 

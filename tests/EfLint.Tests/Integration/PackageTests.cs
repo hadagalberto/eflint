@@ -15,6 +15,23 @@ namespace EfLint.Tests.Integration;
 public class PackageTests
 {
     [Fact]
+    public async Task CodeFixProjectIncludesEachReleaseFileOnce()
+    {
+        var root = DotNetRunner.FindRepositoryRoot();
+        var (exitCode, output) = await DotNetRunner.RunAsync(root, "msbuild",
+            "src/EfLint.CodeFixes/EfLint.CodeFixes.csproj", "-getItem:AdditionalFiles");
+        Assert.True(exitCode == 0, output);
+
+        // The Roslyn analyzer build targets add the adjacent release files.
+        // Two instances of an item cause the formatter workspace to load it twice.
+        using var result = System.Text.Json.JsonDocument.Parse(output);
+        var files = result.RootElement.GetProperty("Items").GetProperty("AdditionalFiles")
+            .EnumerateArray().Select(item => item.GetProperty("Identity").GetString()).ToArray();
+        Assert.Single(files, file => file == "AnalyzerReleases.Shipped.md");
+        Assert.Single(files, file => file == "AnalyzerReleases.Unshipped.md");
+    }
+
+    [Fact]
     public async Task Pack_ProducesAnalyzerPackageWithExpectedLayout()
     {
         var repositoryRoot = DotNetRunner.FindRepositoryRoot();

@@ -87,7 +87,9 @@ public sealed class SyncOverAsyncCodeFixProvider : CodeFixProvider
         // DbSet<T>.FindAsync takes a params key array, so its original arguments can be
         // passed verbatim. DbContext.FindAsync<TEntity> needs an explicit object[] when
         // a CancellationToken is added (params must be the last parameter).
-        var wrapKeyValues = isFind && (isGenericFind || token is { Length: > 0 });
+        var wrapKeyValues = (isGenericFind || token is { Length: > 0 })
+            && diagnostic.Properties.TryGetValue(SyncOverAsyncAnalyzer.FindKeyArgumentIndexProperty, out var keyIndex)
+            && int.TryParse(keyIndex, out var start) ? start : (int?)null;
 
         var renamed = invocation.WithExpression(Rename(invocation.Expression, newName))
             .WithArgumentList(BuildArguments(invocation, token, wrapKeyValues))
@@ -132,18 +134,19 @@ public sealed class SyncOverAsyncCodeFixProvider : CodeFixProvider
         };
     }
 
-    private static ArgumentListSyntax BuildArguments(
+    internal static ArgumentListSyntax BuildArguments(
         InvocationExpressionSyntax invocation,
         string? token,
-        bool wrapKeyValues)
+        int? wrapKeyValuesStartingAt)
     {
         var original = invocation.ArgumentList.Arguments;
         var arguments = new List<ArgumentSyntax>();
 
-        if (wrapKeyValues)
+        if (wrapKeyValuesStartingAt is int start)
         {
+            arguments.AddRange(original.Take(start));
             var values = SyntaxFactory.SeparatedList(
-                original.Select(argument => argument.Expression.WithoutTrivia()));
+                original.Skip(start).Select(argument => argument.Expression.WithoutTrivia()));
             var initializer = SyntaxFactory.InitializerExpression(SyntaxKind.ArrayInitializerExpression, values);
             var arrayType = SyntaxFactory.ArrayType(
                 SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.ObjectKeyword)),
@@ -159,7 +162,8 @@ public sealed class SyncOverAsyncCodeFixProvider : CodeFixProvider
 
         if (token is { Length: > 0 })
         {
-            arguments.Add(SyntaxFactory.Argument(SyntaxFactory.IdentifierName(token)));
+            var identifier = SyntaxFacts.GetKeywordKind(token) == SyntaxKind.None ? token : "@" + token;
+            arguments.Add(SyntaxFactory.Argument(SyntaxFactory.ParseName(identifier)));
         }
 
         return invocation.ArgumentList.WithArguments(SyntaxFactory.SeparatedList(arguments));

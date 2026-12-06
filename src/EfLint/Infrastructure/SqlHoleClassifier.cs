@@ -56,46 +56,50 @@ internal enum SqlHoleKind
 /// </summary>
 internal static class SqlHoleClassifier
 {
-    private const char HoleMarker = '￿';
+    private const char HoleMarker = '\uFFFF';
     private const string HolePlaceholder = "@p";
+    private const int MaxSqlLength = 16 * 1024;
+    private const int MaxHoleCount = 64;
+    private static readonly System.TimeSpan RegexTimeout = System.TimeSpan.FromMilliseconds(50);
+    private static readonly ImmutableArray<SqlHoleKind> Unclassified = ImmutableArray.Create(SqlHoleKind.Unknown);
 
     private static readonly Regex IdentifierKeywordBefore = new(
         @"\b(?:FROM|JOIN|INTO|UPDATE|TABLE|EXEC|EXECUTE)\s*$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
 
     // ORDER BY / GROUP BY followed by an optional list of already named columns. The text
     // is trimmed before matching, so no whitespace is required after the keyword.
     private static readonly Regex OrderOrGroupByBefore = new(
         @"\b(?:ORDER|GROUP)\s+BY(?:\s+(?:" + IdentifierItem + @"(?:\s+(?:ASC|DESC))?\s*,\s*)*)?$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
 
     // SELECT followed by a comma-separated column list that ends right before the hole.
     private static readonly Regex SelectListBefore = new(
         @"\bSELECT(?:\s+(?:DISTINCT|ALL))?(?:\s+(?:" + IdentifierItem + @"\s*,\s*)*)?$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
 
     private static readonly Regex FromKeyword = new(
         @"\bFROM\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
 
     private static readonly Regex ComparisonBefore = new(
         @"(?:=|<>|!=|<|>|\bLIKE)\s*$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
 
     // x BETWEEN {low} AND {high}: both bounds are values.
     private static readonly Regex BetweenBoundBefore = new(
         @"\bBETWEEN(?:\s+(?:" + ListItem + @")\s+AND)?$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
 
     private static readonly Regex LimitOrOffsetBefore = new(
         @"\b(?:LIMIT|OFFSET)$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
 
     // IN ( / VALUES ( followed by the items already written. Earlier rows of a multi-row
     // VALUES list are skipped: VALUES (1, 2), ({a}, {b}).
     private static readonly Regex ListItemBefore = new(
         @"\b(?:IN|VALUES)\s*(?:\([^()]*\)\s*,\s*)*\(\s*(?<items>(?:" + ListItem + @"\s*,\s*)*)$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
 
     // A literal, a name, a number or another hole (written as @p).
     private const string ListItem = @"(?:@p|-?[\w.]+|'(?:[^']|'')*')";
@@ -108,6 +112,8 @@ internal static class SqlHoleClassifier
         SingleQuoted,
         DoubleQuoted,
         Bracketed,
+        BacktickQuoted,
+        DollarQuoted,
         LineComment,
         BlockComment,
     }
@@ -115,21 +121,45 @@ internal static class SqlHoleClassifier
     /// <summary>
     /// Classifies every hole of a SQL text given as alternating parts. A null entry in
     /// <paramref name="parts"/> is a hole; any other entry is literal SQL text.
+    /// Returns a single Unknown marker when the input exceeds the classification budget.
     /// </summary>
     public static ImmutableArray<SqlHoleKind> Classify(IReadOnlyList<string?> parts)
+    {
+        try
+        {
+            return ClassifyWithinBudget(parts);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return Unclassified;
+        }
+    }
+
+    private static ImmutableArray<SqlHoleKind> ClassifyWithinBudget(IReadOnlyList<string?> parts)
     {
         var builder = new StringBuilder();
         var holeCount = 0;
         foreach (var part in parts)
         {
+            if ((part?.Length ?? 1) > MaxSqlLength - builder.Length)
+            {
+                return Unclassified;
+            }
+
             if (part is null)
             {
+                if (++holeCount > MaxHoleCount)
+                {
+                    return Unclassified;
+                }
+
                 builder.Append(HoleMarker);
-                holeCount++;
             }
             else
             {
-                builder.Append(part);
+                // Keep the marker exclusive to interpolation holes. U+FFFD has
+                // the same lexical role as a literal U+FFFF in this scanner.
+                builder.Append(part.Replace(HoleMarker, '\uFFFD'));
             }
         }
 
@@ -137,6 +167,8 @@ internal static class SqlHoleClassifier
         var kinds = ImmutableArray.CreateBuilder<SqlHoleKind>(holeCount);
         var state = LexState.Normal;
         var literalStart = -1;
+        var commentDepth = 0;
+        var dollarDelimiter = string.Empty;
 
         for (var i = 0; i < sql.Length; i++)
         {
@@ -154,10 +186,20 @@ internal static class SqlHoleClassifier
                         state = LexState.SingleQuoted;
                         literalStart = i;
                     }
+                    else if (c == '$' && TryReadDollarDelimiter(sql, i) is { } delimiter)
+                    {
+                        dollarDelimiter = delimiter;
+                        state = LexState.DollarQuoted;
+                        i += delimiter.Length - 1;
+                    }
                     else if (c == '"')
                     {
                         state = LexState.DoubleQuoted;
                         literalStart = i;
+                    }
+                    else if (c == '`')
+                    {
+                        state = LexState.BacktickQuoted;
                     }
                     else if (c == '[')
                     {
@@ -171,7 +213,22 @@ internal static class SqlHoleClassifier
                     else if (c == '/' && next == '*')
                     {
                         state = LexState.BlockComment;
+                        commentDepth = 1;
                         i++;
+                    }
+
+                    break;
+
+                case LexState.DollarQuoted:
+                    if (c == HoleMarker)
+                    {
+                        kinds.Add(SqlHoleKind.InsideLiteral);
+                    }
+                    else if (c == '$' && sql.Length - i >= dollarDelimiter.Length
+                        && string.CompareOrdinal(sql, i, dollarDelimiter, 0, dollarDelimiter.Length) == 0)
+                    {
+                        state = LexState.Normal;
+                        i += dollarDelimiter.Length - 1;
                     }
 
                     break;
@@ -199,13 +256,15 @@ internal static class SqlHoleClassifier
                     break;
 
                 case LexState.Bracketed:
+                case LexState.BacktickQuoted:
+                    var identifierEnd = state == LexState.Bracketed ? ']' : '`';
                     if (c == HoleMarker)
                     {
                         kinds.Add(SqlHoleKind.Identifier);
                     }
-                    else if (c == ']')
+                    else if (c == identifierEnd)
                     {
-                        if (next == ']')
+                        if (next == identifierEnd)
                         {
                             i++;
                         }
@@ -234,9 +293,18 @@ internal static class SqlHoleClassifier
                     {
                         kinds.Add(SqlHoleKind.Comment);
                     }
+                    else if (c == '/' && next == '*')
+                    {
+                        commentDepth++;
+                        i++;
+                    }
                     else if (c == '*' && next == '/')
                     {
-                        state = LexState.Normal;
+                        if (--commentDepth == 0)
+                        {
+                            state = LexState.Normal;
+                        }
+
                         i++;
                     }
 
@@ -244,7 +312,29 @@ internal static class SqlHoleClassifier
             }
         }
 
-        return kinds.MoveToImmutable();
+        return state is LexState.Normal or LexState.LineComment ? kinds.MoveToImmutable() : Unclassified;
+    }
+
+    private static string? TryReadDollarDelimiter(string sql, int start)
+    {
+        // PostgreSQL uses $$ or a case-sensitive $tag$. A $tag$ directly after an
+        // identifier belongs to that identifier rather than opening a literal.
+        if (start > 0 && (char.IsLetterOrDigit(sql[start - 1]) || sql[start - 1] is '_' or '$'))
+        {
+            return null;
+        }
+
+        var end = start + 1;
+        if (end < sql.Length && (char.IsLetter(sql[end]) || sql[end] == '_'))
+        {
+            end++;
+            while (end < sql.Length && (char.IsLetterOrDigit(sql[end]) || sql[end] == '_'))
+            {
+                end++;
+            }
+        }
+
+        return end < sql.Length && sql[end] == '$' ? sql.Substring(start, end - start + 1) : null;
     }
 
     /// <summary>True when at least one hole is used as an identifier.</summary>
@@ -354,15 +444,9 @@ internal static class SqlHoleClassifier
             && sql[index + 1] == quote
             && (index + 2 >= sql.Length || sql[index + 2] != quote);
 
-        var before = Placeholders(sql.Substring(0, literalStart)).TrimEnd();
         if (quote == '"')
         {
-            // Standard SQL (SQL Server, PostgreSQL, SQLite) reads "..." as an identifier.
-            // Only an exact "{x}" wrapper compared against something is accepted as a
-            // MySQL-style string value; every other shape names a column or table.
-            return isExactWrapper && ComparisonBefore.IsMatch(before)
-                ? SqlHoleKind.QuotedValue
-                : SqlHoleKind.Identifier;
+            return SqlHoleKind.Identifier;
         }
 
         if (!isExactWrapper)
@@ -370,6 +454,7 @@ internal static class SqlHoleClassifier
             return SqlHoleKind.InsideLiteral;
         }
 
+        var before = Placeholders(sql.Substring(0, literalStart)).TrimEnd();
         return IdentifierKeywordBefore.IsMatch(before) ? SqlHoleKind.Identifier : SqlHoleKind.QuotedValue;
     }
 

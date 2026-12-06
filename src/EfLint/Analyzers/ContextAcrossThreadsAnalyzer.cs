@@ -44,7 +44,7 @@ public sealed class ContextAcrossThreadsAnalyzer : DiagnosticAnalyzer
 
         string kind;
         if (SymbolEqualityComparer.Default.Equals(containing, symbols.Parallel)
-            && method.Name is "ForEach" or "For" or "Invoke")
+            && method.Name is "ForEach" or "ForEachAsync" or "For" or "Invoke")
         {
             kind = "Parallel." + method.Name;
         }
@@ -91,6 +91,7 @@ public sealed class ContextAcrossThreadsAnalyzer : DiagnosticAnalyzer
                 ILocalReferenceOperation local => local.Local,
                 IParameterReferenceOperation parameter => parameter.Parameter,
                 IFieldReferenceOperation field => field.Field,
+                IPropertyReferenceOperation property => property.Property,
                 _ => null,
             };
 

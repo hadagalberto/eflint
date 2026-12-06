@@ -84,7 +84,7 @@ public class EfCoreBuiltInAnalyzerOverlapTests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
 
-        var analyzers = (await GetEfCoreAnalyzersAsync(efCoreVersion)).Add(new RawSqlInjectionAnalyzer());
+        var analyzers = GetEfCoreAnalyzers(efCoreVersion).Add(new RawSqlInjectionAnalyzer());
         var options = new AnalyzerOptions(
             ImmutableArray<AdditionalText>.Empty,
             new GlobalOptionsProvider(RawSqlInjectionAnalyzer.EfCoreAnalyzersVersionProperty, efCoreVersion));
@@ -100,25 +100,14 @@ public class EfCoreBuiltInAnalyzerOverlapTests
             $"EF Core {efCoreVersion}, '{call}': expected exactly one of EFL3001/EF1002/EF1003, got [{string.Join(", ", injectionWarnings)}].");
     }
 
-    private static async Task<ImmutableArray<DiagnosticAnalyzer>> GetEfCoreAnalyzersAsync(string version)
+    private static ImmutableArray<DiagnosticAnalyzer> GetEfCoreAnalyzers(string version)
     {
         if (EfAnalyzers.TryGetValue(version, out var cached))
         {
             return cached;
         }
 
-        // Resolving the package makes the testing library download it into the NuGet
-        // global packages folder when it is not there yet.
-        await ReferenceAssemblies.Net.Net80
-            .AddPackages(ImmutableArray.Create(new PackageIdentity("Microsoft.EntityFrameworkCore.Analyzers", version)))
-            .ResolveAsync(LanguageNames.CSharp, CancellationToken.None);
-
-        var packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
-        if (string.IsNullOrEmpty(packages))
-        {
-            packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
-        }
-
+        var packages = DotNetRunner.PackageRoot;
         var path = Path.Combine(packages, "microsoft.entityframeworkcore.analyzers", version, "analyzers", "dotnet", "cs", "Microsoft.EntityFrameworkCore.Analyzers.dll");
         Assert.True(File.Exists(path), $"EF Core analyzer not found at {path}.");
 

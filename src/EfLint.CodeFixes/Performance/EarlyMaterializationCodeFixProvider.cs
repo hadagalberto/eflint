@@ -166,7 +166,10 @@ public sealed class EarlyMaterializationCodeFixProvider : CodeFixProvider
     private static bool IsSafeOperator(InvocationExpressionSyntax invocation, SemanticModel model)
     {
         if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method
-            || !SafeOperators.Contains(method.Name))
+            || !SafeOperators.Contains(method.Name)
+            || !SymbolEqualityComparer.Default.Equals(method.ContainingType,
+                model.Compilation.GetTypeByMetadataName("System.Linq.Enumerable"))
+            || method.Parameters.Any(parameter => parameter.Type is INamedTypeSymbol { Name: "IComparer" or "IEqualityComparer" }))
         {
             return false;
         }
@@ -176,6 +179,12 @@ public sealed class EarlyMaterializationCodeFixProvider : CodeFixProvider
             if (argument.Expression is not LambdaExpressionSyntax lambda)
             {
                 continue;
+            }
+
+            // EF Core does not translate the indexed Enumerable/Queryable overloads.
+            if (lambda is ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters.Count: > 1 })
+            {
+                return false;
             }
 
             foreach (var node in lambda.DescendantNodesAndSelf())

@@ -16,6 +16,7 @@ namespace EfLint.Analyzers;
 public sealed class MissingCancellationTokenAnalyzer : DiagnosticAnalyzer
 {
     internal const string CancellationTokenProperty = "CancellationToken";
+    internal const string ExpandedFindKeysProperty = "ExpandedFindKeys";
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(EfLintDiagnostics.MissingCancellationToken);
@@ -44,8 +45,10 @@ public sealed class MissingCancellationTokenAnalyzer : DiagnosticAnalyzer
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod;
 
-        var isEfAsync = symbols.IsEfAsyncQueryMethod(method)
-            || ((method.Name is "SaveChangesAsync" or "FindAsync")
+        var isFind = method.Name == "FindAsync"
+            && (symbols.IsDbSetType(method.ContainingType) || symbols.IsDbContextType(method.ContainingType));
+        var isEfAsync = isFind || symbols.IsEfAsyncQueryMethod(method)
+            || (method.Name == "SaveChangesAsync"
                 && symbols.IsDbContextType(method.ContainingType)
                 && EfSymbols.HasCancellationTokenParameter(method));
         if (!isEfAsync)
@@ -75,6 +78,13 @@ public sealed class MissingCancellationTokenAnalyzer : DiagnosticAnalyzer
         }
 
         var properties = ImmutableDictionary<string, string?>.Empty.Add(CancellationTokenProperty, token.Name);
+        if (isFind && invocation.Arguments.FirstOrDefault(argument => argument.ArgumentKind == ArgumentKind.ParamArray)
+            ?.Parameter is { } keyParameter)
+        {
+            properties = properties.Add(ExpandedFindKeysProperty,
+                keyParameter.Ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         context.ReportDiagnostic(Diagnostic.Create(
             EfLintDiagnostics.MissingCancellationToken,
             GetNameLocation(invocation),

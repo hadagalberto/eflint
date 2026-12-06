@@ -6,8 +6,17 @@
 #
 # Usage: tests/consumer-smoke/run.sh <package-dir> <work-dir> [target-framework] [efcore-version]
 # Optional environment: SMOKE_SDK_VERSION and SMOKE_SDK_ROLL_FORWARD pin the SDK used for the
-# consumer through a global.json in the work directory.
+# consumer through a global.json in the work directory. Restore the exact EF version
+# into NUGET_PACKAGES before running this script. .NET 10 runs dotnet format.
 set -euo pipefail
+
+run_dotnet() {
+  # Drain excess output so a full or closed pipe cannot mask the SDK's status.
+  timeout --kill-after=5s 120s dotnet "$@" 2>&1 | { head -c 65536; cat >/dev/null; }
+}
+
+export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false MSBUILDDISABLENODEREUSE=1
+export NuGetAudit=false NUGET_CERT_REVOCATION_MODE=offline
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 package_dir="$(cd "$1" && pwd)"
@@ -24,21 +33,25 @@ version="$(basename "$package" .nupkg)"
 version="${version#EfLint.}"
 echo "EfLint package: $version, consumer: $framework, EF Core $efcore"
 
-rm -rf "$work"
 mkdir -p "$work"
 cd "$work"
+if [ -n "$(find . -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+  echo "Smoke test needs an empty directory." >&2
+  exit 1
+fi
 
 if [ -n "${SMOKE_SDK_VERSION:-}" ]; then
   printf '{ "sdk": { "version": "%s", "rollForward": "%s" } }\n' \
     "$SMOKE_SDK_VERSION" "${SMOKE_SDK_ROLL_FORWARD:-latestFeature}" > global.json
 fi
-dotnet --version
+run_dotnet --version
 
-dotnet new console --name Consumer --output . --framework "$framework"
-dotnet new nugetconfig
-dotnet nuget add source "$package_dir" --name eflint-local --configfile nuget.config
-dotnet add package EfLint --version "$version" --source "$package_dir"
-dotnet add package Microsoft.EntityFrameworkCore.Sqlite --version "$efcore"
+run_dotnet new console --name Consumer --output . --framework "$framework" --no-restore
+cp "$repo/tests/EfLint.Tests/TestInfrastructure/Offline.NuGet.Config" nuget.config
+run_dotnet nuget add source "$package_dir" --name eflint-local --configfile nuget.config
+run_dotnet add package EfLint --version "$version" --source "$package_dir"
+run_dotnet add package Microsoft.EntityFrameworkCore.Sqlite --version "$efcore" --no-restore
+run_dotnet restore --configfile nuget.config
 
 # The sample violates every rule. Its .editorconfig raises every EFL rule to warning so
 # info-level rules show up in the build log; apply it to every file here. With
@@ -53,7 +66,7 @@ cp Repository.cs Repository.cs.orig
 
 echo "::group::Build before fixes"
 set +e
-dotnet build --nologo -consoleLoggerParameters:NoSummary 2>&1 | tee build-before.log
+run_dotnet build --no-restore --nologo -p:UseSharedCompilation=false -p:ImportDirectoryBuildProps=false -consoleLoggerParameters:NoSummary | tee build-before.log
 status=${PIPESTATUS[0]}
 set -e
 echo "::endgroup::"
@@ -76,10 +89,11 @@ echo "All $(echo "$expected" | wc -l | tr -d ' ') EFL rules reported."
 # pinned SDK, which is what loads the analyzers in a user's build.
 echo "::group::dotnet format analyzers"
 if [ -f global.json ]; then mv global.json global.json.pinned; fi
-dotnet --version
-dotnet format analyzers Consumer.csproj --no-restore --severity info \
+printf '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}\n' > global.json
+run_dotnet --version
+run_dotnet format analyzers Consumer.csproj --no-restore --severity info \
   --diagnostics EFL1002 EFL1007 EFL1010 EFL2001 EFL2002 EFL2006 EFL3001 --verbosity normal
-if [ -f global.json.pinned ]; then mv global.json.pinned global.json; fi
+if [ -f global.json.pinned ]; then mv global.json.pinned global.json; else rm global.json; fi
 echo "::endgroup::"
 
 if cmp -s Program.cs Program.cs.orig || cmp -s Repository.cs Repository.cs.orig; then
@@ -90,7 +104,7 @@ diff -u Repository.cs.orig Repository.cs || true
 
 echo "::group::Build after fixes"
 set +e
-dotnet build --nologo -consoleLoggerParameters:NoSummary 2>&1 | tee build-after.log
+run_dotnet build --no-restore --nologo -p:UseSharedCompilation=false -p:ImportDirectoryBuildProps=false -consoleLoggerParameters:NoSummary | tee build-after.log
 status=${PIPESTATUS[0]}
 set -e
 echo "::endgroup::"

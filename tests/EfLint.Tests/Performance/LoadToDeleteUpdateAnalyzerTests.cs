@@ -7,6 +7,21 @@ namespace EfLint.Tests.Performance;
 
 public class LoadToDeleteUpdateAnalyzerTests
 {
+    // FindAsync loads by primary key and DbContext.Remove schedules deletion.
+    // https://learn.microsoft.com/ef/core/change-tracking/entity-entries#find-and-findasync
+    [Fact]
+    public Task ContextFindAsyncThenContextRemove_Reports() =>
+        EfLintTestResources.VerifyAnalyzerAsync<LoadToDeleteUpdateAnalyzer>("""
+            public class Sample
+            {
+                public async Task M(BlogContext db, int id)
+                {
+                    var blog = await db.FindAsync<Blog>(id);
+                    db.{|EFL1008:Remove|}(blog);
+                }
+            }
+            """);
+
     [Fact]
     public async Task FirstThenRemove_Reports()
     {

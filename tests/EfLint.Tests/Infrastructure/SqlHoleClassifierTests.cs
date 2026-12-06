@@ -22,6 +22,51 @@ namespace EfLint.Tests.Infrastructure;
 /// </summary>
 public class SqlHoleClassifierTests
 {
+    [Fact]
+    public void UnicodeNoncharacterInSqlText_IsNotAnInterpolationHole()
+    {
+        // An interpolation hole is represented by a null part. U+FFFF in a non-null
+        // C# string literal remains literal text regardless of its Unicode category.
+        Assert.Equal(new[] { SqlHoleKind.Value }, SqlHoleClassifier.Classify(
+            new string?[] { "SELECT * FROM Posts WHERE Title = '\uFFFF' AND Id = ", null }));
+    }
+
+    [Fact]
+    public void OversizedSql_IsUnknownAndCannotBeRewritten()
+    {
+        // Classification is intentionally limited to 16 Ki UTF-16 units. An unknown
+        // hole preserves the warning without letting analysis scale quadratically.
+        Assert.Equal(new[] { SqlHoleKind.Unknown }, SqlHoleClassifier.Classify(
+            new string?[] { "SELECT * FROM Posts WHERE Id = " + new string(' ', 16 * 1024), null }));
+    }
+
+    [Fact]
+    public void ListsAtAndAboveTheHoleBudget()
+    {
+        // Every comma-delimited entry in this IN list is a single value position.
+        // Once the 64-hole budget is exhausted the entire classification is unknown.
+        var list = "SELECT * FROM Posts WHERE Id IN (" + string.Join(", ", Enumerable.Repeat("{}", 64));
+        Assert.Equal(Enumerable.Repeat(SqlHoleKind.Value, 64), Classify(list + ")"));
+        Assert.Equal(new[] { SqlHoleKind.Unknown }, Classify(list + ", {})"));
+    }
+
+    // https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-COMMENTS
+    [Fact]
+    public void NestedComment_HoleIsStillInComment() =>
+        Assert.Equal(new[] { SqlHoleKind.Comment }, Classify("SELECT 1 /* outer /* nested */ WHERE Id = {} */"));
+
+    // https://www.sqlite.org/lang_keywords.html lists backticks as identifiers.
+    [Fact]
+    public void BacktickQuotedHole_IsIdentifier() =>
+        Assert.Equal(new[] { SqlHoleKind.Identifier }, Classify("SELECT * FROM Posts WHERE Title = `{}`"));
+
+    // https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-DOLLAR-QUOTING
+    [Theory]
+    [InlineData("SELECT $$where val = {}$$")]
+    [InlineData("SELECT $Tag$where val = {}$Tag$")]
+    public void DollarQuotedHole_IsLiteralText(string sql) =>
+        Assert.Equal(new[] { SqlHoleKind.InsideLiteral }, Classify(sql));
+
     [Theory]
     [InlineData("SELECT * FROM Posts WHERE Id = {}")]
     [InlineData("SELECT * FROM Posts WHERE Id=  {}")]

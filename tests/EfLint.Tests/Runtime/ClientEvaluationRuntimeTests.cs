@@ -37,6 +37,8 @@ public class ClientEvaluationRuntimeTests
     [InlineData("db.Posts.Where(p => p.Title == Helpers.Normalize(\"  OTHER \"))", new[] { 2 })]
     // Instance method on a captured object: Title = 'hello world' -> post 1.
     [InlineData("db.Posts.Where(p => p.Title == normalizer.Normalize(\" hello world \"))", new[] { 1 })]
+    // SQLite translates abs and trim. The seed has positive views and only post 2 is "other".
+    [InlineData("db.Posts.Where(p => Math.Abs(p.Views) > 0 && p.Title.Trim() == \"other\")", new[] { 2 })]
     public void NoRowDependency_QueryRunsAndFilters(string query, int[] expected)
     {
         var probe = Helpers + """
@@ -81,6 +83,7 @@ public class ClientEvaluationRuntimeTests
     [Theory]
     [InlineData("db.Posts.Where(p => Helpers.IsHot(p))")]
     [InlineData("db.Posts.Where(p => Helpers.Normalize(p.Title) == \"other\")")]
+    [InlineData("db.Posts.Where(p => p.Title.Normalize() == \"other\")")]
     public void RowDependency_Throws(string query)
     {
         var probe = Helpers + """

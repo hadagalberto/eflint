@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -11,8 +12,8 @@ namespace EfLint.Analyzers;
 /// EFL3003: <c>ExecuteDelete</c>/<c>ExecuteUpdate</c> (and their async forms) on a query
 /// that is a whole <c>DbSet&lt;T&gt;</c>. EF Core translates it to a DELETE or UPDATE without a
 /// WHERE clause. The receiver chain is walked through operators that never remove rows
-/// (AsNoTracking, TagWith, OrderBy, ...); any other operator, such as Where, Take or
-/// Join, is treated as a filter. A receiver whose static type is <c>DbSet&lt;T&gt;</c> is a
+/// (AsNoTracking, TagWith, OrderBy, or Where with a constant true predicate); other
+/// operators such as Take or Join are treated as filters. A receiver whose static type is <c>DbSet&lt;T&gt;</c> is a
 /// whole table by type, even through a local; an <c>IQueryable&lt;T&gt;</c> local may have
 /// been filtered elsewhere and is not reported.
 /// </summary>
@@ -66,7 +67,12 @@ public sealed class UnfilteredBulkWriteAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        var source = invocation.Instance ?? invocation.Arguments[0].Value;
+        var source = GetSource(invocation);
+        if (source is null)
+        {
+            return;
+        }
+
         var table = FindWholeTable(source, symbols);
         if (table is null)
         {
@@ -101,13 +107,13 @@ public sealed class UnfilteredBulkWriteAnalyzer : DiagnosticAnalyzer
             }
 
             if (current is not IInvocationOperation call
-                || !RowPreservingNames.Contains(call.TargetMethod.Name)
-                || !IsQueryableOperator(call.TargetMethod, symbols))
+                || !IsQueryableOperator(call.TargetMethod, symbols)
+                || (!RowPreservingNames.Contains(call.TargetMethod.Name) && !IsAlwaysTrueWhere(call)))
             {
                 return null;
             }
 
-            var next = call.Instance ?? (call.Arguments.Length > 0 ? call.Arguments[0].Value : null);
+            var next = GetSource(call);
             if (next is null)
             {
                 return null;
@@ -115,6 +121,16 @@ public sealed class UnfilteredBulkWriteAnalyzer : DiagnosticAnalyzer
 
             current = RawSqlHelpers.Unwrap(next);
         }
+    }
+
+    private static IOperation? GetSource(IInvocationOperation call) =>
+        call.Instance ?? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0)?.Value;
+
+    private static bool IsAlwaysTrueWhere(IInvocationOperation call)
+    {
+        return call.TargetMethod.Name == "Where" && call.Arguments.Any(argument =>
+            RawSqlHelpers.Unwrap(argument.Value) is IAnonymousFunctionOperation { Body.Operations: { Length: 1 } operations }
+            && operations[0] is IReturnOperation { ReturnedValue.ConstantValue: { HasValue: true, Value: true } });
     }
 
     private static bool IsEfExtension(IMethodSymbol method, EfSymbols symbols)

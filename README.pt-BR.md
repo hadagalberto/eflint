@@ -18,9 +18,9 @@ cd caminho/para/SeuProjeto
 dotnet add package EfLint --source caminho/para/eflint-packages
 ```
 
-O NuGet guarda em cache cada pacote por id e versão. Ao gerar o pacote de novo depois de
-atualizar o repositório, use uma nova versão para que o projeto não continue usando a cópia
-em cache:
+O NuGet guarda em cache cada pacote por id e versão. Depois de atualizar o repositório,
+gere o pacote com uma nova versão. Execute `dotnet pack` no mesmo diretório da primeira
+vez e `dotnet add package` no diretório do seu projeto.
 
 ```shell
 dotnet pack eflint/src/EfLint.Package/EfLint.Package.csproj -c Release -o ./eflint-packages -p:VersionSuffix=local.2
@@ -47,7 +47,7 @@ dotnet build -p:EfLintEnabled=false
 | EFL1002 | Performance | `Count()` comparado com zero/um em vez de `Any()` | ✅ | [EFL1002](docs/rules/EFL1002.md) |
 | EFL1003 | Performance | Consulta somente leitura sem `AsNoTracking()` | ✅ | [EFL1003](docs/rules/EFL1003.md) |
 | EFL1004 | Performance | Possível padrão N+1 em loop | — | [EFL1004](docs/rules/EFL1004.md) |
-| EFL1005 | Performance | `First`/`FirstOrDefault` sem filtro (síncrono ou assíncrono), ou qualquer `Last`, sem `OrderBy` | — | [EFL1005](docs/rules/EFL1005.md) |
+| EFL1005 | Performance | `First`/`FirstOrDefault` ou `Last`/`LastOrDefault` sem `OrderBy` (síncrono ou assíncrono) | — | [EFL1005](docs/rules/EFL1005.md) |
 | EFL1006 | Performance | `Skip`/`Take` sem `OrderBy` | — | [EFL1006](docs/rules/EFL1006.md) |
 | EFL1007 | Performance | `SaveChanges` dentro de loop | ✅ | [EFL1007](docs/rules/EFL1007.md) |
 | EFL1008 | Performance | Entidade carregada apenas para excluir ou atualizar | — | [EFL1008](docs/rules/EFL1008.md) |
@@ -75,17 +75,22 @@ analisadores não fazem nada.
 Severidades usam as chaves padrão do Roslyn em `.editorconfig`:
 
 ```ini
+[*.cs]
 dotnet_diagnostic.EFL3001.severity = error
 ```
 
 Opções específicas do EfLint:
 
 ```ini
+[*.cs]
 eflint.EFL3001.enabled = false
 eflint.EFL3002.enabled = true
-eflint.provider = postgres   # postgres | sqlserver | sqlite
-eflint.EFL1005.includeFiltered = true       # reporta também First/FirstOrDefault com filtro
-eflint.EFL3001.reportBuiltInOverlap = true  # reporta também o que EF1002/EF1003 já reportam
+# Os provedores aceitos são postgres, sqlserver e sqlite.
+eflint.provider = postgres
+# Use false para excluir First e FirstOrDefault com filtro.
+eflint.EFL1005.includeFiltered = false
+# Reporta também os casos cobertos por EF1002 ou EF1003.
+eflint.EFL3001.reportBuiltInOverlap = true
 ```
 
 ## Relação com os analisadores do EF Core e as regras CA
@@ -98,13 +103,14 @@ mesma linha duas vezes quando consegue e documenta a sobreposição quando não 
 | EFL3001 | [EF1002](https://learn.microsoft.com/ef/core/querying/sql-queries#passing-parameters) (EF Core 8+, string interpolada passada a um método de SQL bruto), EF1003 (EF Core 10+, concatenação) | O pacote detecta `Microsoft.EntityFrameworkCore.Analyzers` e sua versão no build. O EFL3001 deixa de reportar a string interpolada (EF Core 8+) e a concatenação (EF Core 10+) passadas diretamente ao método, e continua reportando `string.Format`, `string.Concat`, condicionais e valores usados como identificadores. Use `eflint.EFL3001.reportBuiltInOverlap = true` para reportar os dois. |
 | EFL3002 | — | SQL interpolado achatado em uma variável `string` não é reportado por EF1002/EF1003. |
 | EFL2002 | [CA2016](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2016) (repassar o parâmetro `CancellationToken`) | Os dois podem disparar na mesma chamada quando a CA2016 está habilitada. O EFL2002 é a variante específica do EF: também usa tokens de variáveis locais e de parâmetros de lambda, e só olha chamadas do EF Core. Habilite apenas um, por exemplo `dotnet_diagnostic.CA2016.severity = none`. |
-| EFL1005 | `CoreEventId.FirstWithoutOrderByAndFilterWarning` (log em tempo de execução) | Mesma condição para `First`/`FirstOrDefault` (sem ordenação e sem filtro), em tempo de compilação; `Last` sem ordenação é reportado porque o EF Core lança exceção. |
+| EFL1005 | `CoreEventId.FirstWithoutOrderByAndFilterWarning` (log em tempo de execução) | Por padrão, o EfLint reporta a falta de ordenação também em consultas com filtro. Use `eflint.EFL1005.includeFiltered = false` para seguir o aviso em tempo de execução para `First`/`FirstOrDefault`. O EF Core lança exceção para `Last` sem ordenação. |
 | EFL1006 | `CoreEventId.RowLimitingOperationWithoutOrderByWarning` (log em tempo de execução) | O equivalente em tempo de compilação para `Skip`/`Take` sem ordenação. |
 | EFL1010 | `RelationalEventId.MultipleCollectionIncludeWarning` (log em tempo de execução) | O equivalente em tempo de compilação; a correção adiciona `AsSplitQuery()`. |
 
 ## Desenvolvimento
 
-Requer o SDK .NET 8 (fixado por `global.json`).
+A solução compila com o SDK .NET 8 fixado pelo `global.json`. Instale também o SDK .NET 10
+para executar os testes do pacote com EF Core 10.
 
 ```shell
 dotnet build EfLint.sln

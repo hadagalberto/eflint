@@ -1,13 +1,10 @@
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Composition;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 using EfLint.Analyzers;
@@ -71,12 +68,9 @@ public sealed class MissingCancellationTokenCodeFixProvider : CodeFixProvider
             return document;
         }
 
-        var arguments = new List<ArgumentSyntax>(invocation.ArgumentList.Arguments)
-        {
-            SyntaxFactory.Argument(SyntaxFactory.IdentifierName(token)),
-        };
-        var updated = invocation.WithArgumentList(
-            invocation.ArgumentList.WithArguments(SyntaxFactory.SeparatedList(arguments)));
+        var wrapKeyValues = diagnostic.Properties.TryGetValue(MissingCancellationTokenAnalyzer.ExpandedFindKeysProperty, out var index)
+            && int.TryParse(index, out var start) ? start : (int?)null;
+        var updated = invocation.WithArgumentList(SyncOverAsyncCodeFixProvider.BuildArguments(invocation, token, wrapKeyValues));
 
         return document.WithSyntaxRoot(root.ReplaceNode(invocation, updated));
     }

@@ -148,8 +148,7 @@ public static class Program
     public static Task<Blog?> FirstAsyncWithoutOrderBy(BlogContext context, CancellationToken cancellationToken) =>
         context.Blogs.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
 
-    // Not reported: a lookup by key is deterministic, like EF Core's own
-    // FirstWithoutOrderByAndFilterWarning (opt in with eflint.EFL1005.includeFiltered).
+    // EFL1005 also reports filtered queries with no explicit ordering.
     public static Blog? FindBlog(BlogContext context, int id) =>
         context.Blogs.AsNoTracking().FirstOrDefault(b => b.Id == id);
 
@@ -234,11 +233,11 @@ public static class Program
     public static List<Blog> StringComparisonInQuery(BlogContext context, string name) =>
         context.Blogs.AsNoTracking().Where(blog => blog.Name.ToLower() == name).ToList();
 
-    // EFL2008 — Update on an entity already tracked by the same context.
+    // EFL2008 — Attach on an entity already tracked by the same context.
     public static void RedundantUpdateAttach(BlogContext context)
     {
-        var blog = context.Blogs.AsNoTracking().OrderBy(b => b.Id).First();
-        context.Update(blog);
+        var blog = context.Blogs.OrderBy(b => b.Id).First();
+        context.Attach(blog);
     }
 
     private static bool IsGoodName(string name) => name.Length > 3;

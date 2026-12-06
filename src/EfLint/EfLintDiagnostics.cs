@@ -154,11 +154,11 @@ public static class EfLintDiagnostics
     public static readonly DiagnosticDescriptor RedundantUpdateAttach = new(
         id: RedundantUpdateAttachId,
         title: "Redundant Update/Attach on a tracked entity",
-        messageFormat: "Entity is already tracked by this context; calling '{0}' is redundant and forces a full update",
+        messageFormat: "Entity is already tracked by this context; calling '{0}' can overwrite its tracked state",
         category: "Correctness",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "Entities returned by a query are tracked by the same context. Calling Update or Attach on them again is unnecessary and marks every property as modified, causing a full database update.",
+        description: "Tracking queries track returned entities. Update can mark every property as modified, and Attach can reset the entity to unchanged.",
         helpLinkUri: Help(RedundantUpdateAttachId));
 
     public static readonly DiagnosticDescriptor EarlyMaterialization = new(

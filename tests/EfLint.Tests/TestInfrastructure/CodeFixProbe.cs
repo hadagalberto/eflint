@@ -10,6 +10,7 @@ using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
+using Xunit;
 
 namespace EfLint.Tests.TestInfrastructure;
 
@@ -23,6 +24,17 @@ internal static class CodeFixProbe
 {
     private static readonly Lazy<Task<ImmutableArray<MetadataReference>>> References = new(
         () => EfLintTestResources.EfCore.ResolveAsync(LanguageNames.CSharp, CancellationToken.None));
+
+    public static async Task<int> CountOffersAsync<TAnalyzer, TFix>(string code, string diagnosticId)
+        where TAnalyzer : DiagnosticAnalyzer, new()
+        where TFix : CodeFixProvider, new()
+    {
+        var (document, diagnostics) = await AnalyzeAsync(EfLintTestResources.WithModel(code), new TAnalyzer());
+        using var workspace = document.Project.Solution.Workspace;
+        Assert.Empty(await GetCompilerErrorsAsync(document));
+        var diagnostic = Assert.Single(diagnostics.Where(candidate => candidate.Id == diagnosticId));
+        return (await GetActionsAsync<TFix>(document, diagnostic)).Length;
+    }
 
     public static async Task<(Document Document, ImmutableArray<Diagnostic> AnalyzerDiagnostics)> AnalyzeAsync(
         string source,
