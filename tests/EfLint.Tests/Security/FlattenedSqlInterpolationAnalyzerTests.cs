@@ -9,6 +9,42 @@ namespace EfLint.Tests.Security;
 
 public class FlattenedSqlInterpolationAnalyzerTests
 {
+    // https://learn.microsoft.com/ef/core/querying/sql-queries#passing-parameters
+    // A plain-string copy, a branch that leaves the original value intact, and a
+    // constant append all preserve the already interpolated value on one path.
+    [Fact]
+    public Task AliasedConditionalOverwriteAndAppend_Reports() => VerifyAsync("""
+        public class Sample
+        {
+            public void M(BlogContext db, string name, bool useConstant)
+            {
+                string original = $"SELECT * FROM Blogs WHERE Name = {name}";
+                string copy = original;
+                if (useConstant) copy = "SELECT * FROM Blogs";
+                copy += " ORDER BY Id";
+                db.Blogs.FromSqlRaw({|EFL3002:copy|});
+            }
+        }
+        """);
+
+    [Fact]
+    public Task UnsafeAssignmentOnReturningBranch_NoDiagnostic() => VerifyAsync("""
+        public class Sample
+        {
+            public void M(BlogContext db, string name, bool stop)
+            {
+                string sql = "SELECT * FROM Blogs";
+                if (stop)
+                {
+                    sql = $"SELECT * FROM Blogs WHERE Name = {name}";
+                    return;
+                }
+
+                db.Blogs.FromSqlRaw(sql);
+            }
+        }
+        """);
+
     [Fact]
     public async Task StringLocal_FromSqlRaw_Reports()
     {
@@ -221,7 +257,7 @@ public class FlattenedSqlInterpolationAnalyzerTests
     {
         var test = new CSharpAnalyzerTest<FlattenedSqlInterpolationAnalyzer, DefaultVerifier>
         {
-            ReferenceAssemblies = ReferenceAssemblies.Net.Net80,
+            ReferenceAssemblies = EfLintTestResources.Net80,
             TestCode = """
                 public class FakeDb
                 {

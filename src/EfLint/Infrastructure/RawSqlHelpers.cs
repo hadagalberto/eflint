@@ -127,17 +127,21 @@ internal static class RawSqlHelpers
 
     private static void FlattenConcatenation(IOperation operation, List<string?> parts)
     {
-        var value = Unwrap(operation);
-        if (value is IBinaryOperation binary
-            && binary.OperatorKind == BinaryOperatorKind.Add
-            && binary.Type?.SpecialType == SpecialType.System_String)
+        var pending = new Stack<IOperation>();
+        pending.Push(operation);
+        while (pending.Count > 0)
         {
-            FlattenConcatenation(binary.LeftOperand, parts);
-            FlattenConcatenation(binary.RightOperand, parts);
-            return;
+            var value = Unwrap(pending.Pop());
+            if (value is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } binary)
+            {
+                pending.Push(binary.RightOperand);
+                pending.Push(binary.LeftOperand);
+            }
+            else
+            {
+                parts.Add(value is ILiteralOperation && value.ConstantValue.Value is string text ? text : null);
+            }
         }
-
-        parts.Add(value is ILiteralOperation && value.ConstantValue.Value is string text ? text : null);
     }
 
     private static bool IsConstant(IOperation operation)

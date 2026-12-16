@@ -7,6 +7,31 @@ namespace EfLint.Tests.Performance;
 
 public class FirstWithoutOrderByAnalyzerTests
 {
+    // An IQueryable keeps its OrderBy expression when stored in a local.
+    // https://learn.microsoft.com/dotnet/api/system.linq.queryable.orderby
+    [Fact]
+    public Task LastWithOrderedLocal_NoDiagnostic() => VerifyAsync("""
+        public class Sample
+        {
+            public Blog M(BlogContext db)
+            {
+                IQueryable<Blog> ordered = db.Blogs.OrderBy(b => b.Id);
+                var alias = ordered;
+                return alias.Last();
+            }
+        }
+        """);
+
+    // SPEC.md requires ordering for First. A filter can match more than one row.
+    // https://learn.microsoft.com/ef/core/querying/pagination explains the ordering requirement.
+    [Fact]
+    public Task FilteredFirstWithoutOrdering_ReportsByDefault() => VerifyAsync("""
+        public class Sample
+        {
+            public Blog M(BlogContext db) => db.Blogs.{|EFL1005:First|}(b => b.Id > 0);
+        }
+        """);
+
     [Fact]
     public async Task First_NoOrderBy_Reports()
     {
@@ -35,18 +60,16 @@ public class FirstWithoutOrderByAnalyzerTests
             """);
     }
 
-    // P2-7: this test used to expect EFL1005. A filtered First matches EF Core's own
-    // FirstWithoutOrderByAndFilterWarning, which stays silent when the query has a filter;
-    // the filtered shape is now reported only with eflint.EFL1005.includeFiltered = true.
+    // A filter can leave multiple rows. SPEC.md requires explicit ordering.
     [Fact]
-    public async Task FirstAfterWhere_NoOrderBy_NoDiagnosticByDefault()
+    public async Task FirstAfterWhere_NoOrderBy_ReportsByDefault()
     {
         await VerifyAsync("""
             public class Sample
             {
                 public void M(BlogContext db)
                 {
-                    var blog = db.Blogs.Where(b => b.Id > 0).First();
+                    var blog = db.Blogs.Where(b => b.Id > 0).{|EFL1005:First|}();
                 }
             }
             """);
@@ -80,18 +103,16 @@ public class FirstWithoutOrderByAnalyzerTests
             """);
     }
 
-    // P2-7: the Where below the projection is a filter, so the default no longer reports
-    // this shape (see FirstAfterWhere_NoOrderBy_NoDiagnosticByDefault). The projection is
-    // still walked: ProjectionWithoutFilter_Reports and the includeFiltered variant below.
+    // A filter can leave multiple rows. SPEC.md requires explicit ordering.
     [Fact]
-    public async Task FirstOrDefaultAfterProjection_NoOrderBy_NoDiagnosticByDefault()
+    public async Task FirstOrDefaultAfterProjection_NoOrderBy_ReportsByDefault()
     {
         await VerifyAsync("""
             public class Sample
             {
                 public void M(BlogContext db)
                 {
-                    var name = db.Blogs.Where(b => b.Id > 0).Select(b => b.Name).FirstOrDefault();
+                    var name = db.Blogs.Where(b => b.Id > 0).Select(b => b.Name).{|EFL1005:FirstOrDefault|}();
                 }
             }
             """);
@@ -139,50 +160,50 @@ public class FirstWithoutOrderByAnalyzerTests
             """);
     }
 
-    // P2-7: this test used to expect EFL1005; a predicate is a filter (see above).
+    // A filter can leave multiple rows. SPEC.md requires explicit ordering.
     [Fact]
-    public async Task FirstWithPredicate_NoOrderBy_NoDiagnosticByDefault()
+    public async Task FirstWithPredicate_NoOrderBy_ReportsByDefault()
     {
         await VerifyAsync("""
             public class Sample
             {
                 public void M(BlogContext db)
                 {
-                    var blog = db.Blogs.First(b => b.Id > 0);
+                    var blog = db.Blogs.{|EFL1005:First|}(b => b.Id > 0);
                 }
             }
             """);
     }
 
     [Fact]
-    public async Task FirstOrDefaultWithPredicate_NoDiagnostic()
+    public async Task FirstOrDefaultWithPredicate_ReportsByDefault()
     {
         await VerifyAsync("""
             public class Sample
             {
-                public Blog? Find(BlogContext db, int id) => db.Blogs.FirstOrDefault(b => b.Id == id);
+                public Blog? Find(BlogContext db, int id) => db.Blogs.{|EFL1005:FirstOrDefault|}(b => b.Id == id);
             }
             """);
     }
 
     [Fact]
-    public async Task WhereThenFirst_NoDiagnostic()
+    public async Task WhereThenFirst_ReportsByDefault()
     {
         await VerifyAsync("""
             public class Sample
             {
-                public Blog Find(BlogContext db, int id) => db.Blogs.Where(b => b.Id == id).AsNoTracking().First();
+                public Blog Find(BlogContext db, int id) => db.Blogs.Where(b => b.Id == id).AsNoTracking().{|EFL1005:First|}();
             }
             """);
     }
 
     [Fact]
-    public async Task FirstAsyncWithPredicate_NoDiagnostic()
+    public async Task FirstAsyncWithPredicate_ReportsByDefault()
     {
         await VerifyAsync("""
             public class Sample
             {
-                public Task<Blog> Find(BlogContext db, int id, CancellationToken ct) => db.Blogs.FirstAsync(b => b.Id == id, ct);
+                public Task<Blog> Find(BlogContext db, int id, CancellationToken ct) => db.Blogs.{|EFL1005:FirstAsync|}(b => b.Id == id, ct);
             }
             """);
     }

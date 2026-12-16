@@ -74,7 +74,7 @@ public sealed class RedundantUpdateAttachAnalyzer : DiagnosticAnalyzer
 
         var source = materialization.Instance
             ?? materialization.Arguments.FirstOrDefault()?.Value;
-        if (source is null || !QueryChain.IsEfQuery(source, symbols))
+        if (source is null || !QueryChain.IsEfQuery(source, symbols) || IsExplicitlyNoTracking(source, symbols))
         {
             return;
         }
@@ -104,6 +104,41 @@ public sealed class RedundantUpdateAttachAnalyzer : DiagnosticAnalyzer
             EfLintDiagnostics.RedundantUpdateAttach,
             location,
             method.Name));
+    }
+
+    private static bool IsExplicitlyNoTracking(IOperation source, EfSymbols symbols)
+    {
+        for (var depth = 0; depth < 64; depth++)
+        {
+            var current = RawSqlHelpers.Unwrap(source);
+            if (QueryChain.TryGetLocalValue(current, out var value))
+            {
+                source = value!;
+                continue;
+            }
+
+            if (current is not IInvocationOperation call)
+            {
+                break;
+            }
+
+            var method = call.TargetMethod;
+            if (QueryChain.IsQueryOperatorNamed(method, symbols, "AsNoTracking")
+                || QueryChain.IsQueryOperatorNamed(method, symbols, "AsNoTrackingWithIdentityResolution"))
+            {
+                return true;
+            }
+
+            var next = call.Instance ?? call.Arguments.FirstOrDefault()?.Value;
+            if (next is null || QueryChain.IsQueryOperatorNamed(method, symbols, "AsTracking"))
+            {
+                break;
+            }
+
+            source = next;
+        }
+
+        return false;
     }
 
     private static bool SameValue(IOperation left, IOperation right)

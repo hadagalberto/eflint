@@ -75,6 +75,11 @@ public sealed class SaveChangesInLoopAnalyzer : DiagnosticAnalyzer
     {
         for (IOperation? current = operation.Parent; current is not null; current = current.Parent)
         {
+            if (current is ILocalFunctionOperation or IAnonymousFunctionOperation)
+            {
+                return false;
+            }
+
             if (current is IForLoopOperation or IForEachLoopOperation or IWhileLoopOperation)
             {
                 return true;
@@ -101,7 +106,7 @@ public sealed class SaveChangesInLoopAnalyzer : DiagnosticAnalyzer
         }
 
         var loop = FindEnclosingLoopStatement(invocation);
-        if (loop is null)
+        if (loop?.Parent is not (BlockSyntax or SwitchSectionSyntax))
         {
             return false;
         }
@@ -137,7 +142,9 @@ public sealed class SaveChangesInLoopAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
-            if (node is MemberAccessExpressionSyntax member && member.Name.Identifier.ValueText == "Id")
+            // Generated properties have no prescribed name, and passing an entity to
+            // a method can read those properties without an explicit member access here.
+            if (node is MemberAccessExpressionSyntax or InvocationExpressionSyntax)
             {
                 return true;
             }
@@ -153,6 +160,11 @@ public sealed class SaveChangesInLoopAnalyzer : DiagnosticAnalyzer
     {
         foreach (var ancestor in node.Ancestors())
         {
+            if (ancestor is LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax)
+            {
+                return null;
+            }
+
             if (ancestor is ForStatementSyntax or ForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax)
             {
                 return (StatementSyntax)ancestor;

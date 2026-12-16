@@ -69,6 +69,12 @@ public sealed class MultipleIncludesSplitQueryAnalyzer : DiagnosticAnalyzer
         var current = RawSqlHelpers.Unwrap(outermost);
         for (var depth = 0; depth < MaxChainDepth && current is not null; depth++)
         {
+            if (QueryChain.TryGetLocalValue(current, out var value))
+            {
+                current = RawSqlHelpers.Unwrap(value!);
+                continue;
+            }
+
             if (current is IInvocationOperation chainInvocation)
             {
                 if (QueryChain.IsQueryOperatorNamed(chainInvocation.TargetMethod, symbols, "AsSplitQuery"))

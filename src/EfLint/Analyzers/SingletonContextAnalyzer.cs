@@ -45,21 +45,21 @@ public sealed class SingletonContextAnalyzer : DiagnosticAnalyzer
         string? contextType = null;
 
         if (method.Name == "AddSingleton"
-            && SymbolEqualityComparer.Default.Equals(containing, symbols.ServiceCollectionServiceExtensions)
-            && method.TypeArguments.Length > 0)
+            && SymbolEqualityComparer.Default.Equals(containing, symbols.ServiceCollectionServiceExtensions))
         {
-            if (!symbols.IsDbContextType(method.TypeArguments[0]))
+            contextType = method.TypeArguments.FirstOrDefault(symbols.IsDbContextType)?.Name
+                ?? GetContextTypeFromArguments(invocation, symbols);
+            if (contextType is null)
             {
                 return;
             }
-
-            contextType = method.TypeArguments[0].Name;
         }
         else if (method.Name == "AddDbContext"
             && SymbolEqualityComparer.Default.Equals(containing, symbols.EntityFrameworkServiceCollectionExtensions))
         {
             var singletonArgument = invocation.Arguments.FirstOrDefault(argument =>
-                SymbolEqualityComparer.Default.Equals(argument.Parameter?.Type, symbols.ServiceLifetime)
+                argument.Parameter?.Name == "contextLifetime"
+                && SymbolEqualityComparer.Default.Equals(argument.Parameter.Type, symbols.ServiceLifetime)
                 && symbols.IsSingletonLifetime(argument.Value));
             if (singletonArgument is null)
             {

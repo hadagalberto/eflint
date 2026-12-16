@@ -7,6 +7,31 @@ namespace EfLint.Tests.Correctness;
 
 public class SingletonContextAnalyzerTests
 {
+    // The AddDbContext overload separates the context lifetime from the options lifetime.
+    // https://learn.microsoft.com/dotnet/api/microsoft.extensions.dependencyinjection.entityframeworkservicecollectionextensions.adddbcontext
+    [Fact]
+    public Task SingletonOptionsWithScopedContext_NoDiagnostic() =>
+        EfLintTestResources.VerifyAnalyzerAsync<SingletonContextAnalyzer>("""
+            public class Sample
+            {
+                public void M(IServiceCollection services) => services.AddDbContext<BlogContext>(
+                    contextLifetime: ServiceLifetime.Scoped, optionsLifetime: ServiceLifetime.Singleton);
+            }
+            """);
+
+    // https://learn.microsoft.com/dotnet/api/microsoft.extensions.dependencyinjection.servicecollectionserviceextensions.addsingleton
+    // The implementation type is constructed as a singleton even through an interface.
+    [Fact]
+    public Task SingletonImplementationOfInterface_Reports() =>
+        EfLintTestResources.VerifyAnalyzerAsync<SingletonContextAnalyzer>("""
+            public interface IStore { }
+            public class Store : BlogContext, IStore { }
+            public class Sample
+            {
+                public void M(IServiceCollection services) => services.{|EFL2005:AddSingleton<IStore, Store>|}();
+            }
+            """);
+
     [Fact]
     public async Task AddSingleton_GenericContext_Reports()
     {

@@ -39,7 +39,9 @@ internal sealed class EfSymbols
         INamedTypeSymbol? serviceLifetime,
         INamedTypeSymbol? serviceCollectionServiceExtensions,
         INamedTypeSymbol? entityFrameworkServiceCollectionExtensions,
-        INamedTypeSymbol? stringComparison)
+        INamedTypeSymbol? stringComparison,
+        INamedTypeSymbol? math,
+        INamedTypeSymbol? mathF)
     {
         DbContext = dbContext;
         DbSet = dbSet;
@@ -59,6 +61,8 @@ internal sealed class EfSymbols
         ServiceCollectionServiceExtensions = serviceCollectionServiceExtensions;
         EntityFrameworkServiceCollectionExtensions = entityFrameworkServiceCollectionExtensions;
         StringComparison = stringComparison;
+        Math = math;
+        MathF = mathF;
     }
 
     public INamedTypeSymbol? DbContext { get; }
@@ -96,6 +100,10 @@ internal sealed class EfSymbols
     public INamedTypeSymbol? EntityFrameworkServiceCollectionExtensions { get; }
 
     public INamedTypeSymbol? StringComparison { get; }
+
+    public INamedTypeSymbol? Math { get; }
+
+    public INamedTypeSymbol? MathF { get; }
 
     public bool HasEntityFrameworkCore => DbContext is not null && DbSet is not null;
 
@@ -135,7 +143,9 @@ internal sealed class EfSymbols
             serviceLifetime: compilation.GetTypeByMetadataName("Microsoft.Extensions.DependencyInjection.ServiceLifetime"),
             serviceCollectionServiceExtensions: compilation.GetTypeByMetadataName("Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions"),
             entityFrameworkServiceCollectionExtensions: compilation.GetTypeByMetadataName("Microsoft.Extensions.DependencyInjection.EntityFrameworkServiceCollectionExtensions"),
-            stringComparison: compilation.GetTypeByMetadataName("System.StringComparison"));
+            stringComparison: compilation.GetTypeByMetadataName("System.StringComparison"),
+            math: compilation.GetTypeByMetadataName("System.Math"),
+            mathF: compilation.GetTypeByMetadataName("System.MathF"));
     }
 
     public bool IsDbContextType(ITypeSymbol? type)

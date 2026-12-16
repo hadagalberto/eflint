@@ -8,6 +8,32 @@ namespace EfLint.Tests.Correctness;
 
 public class SyncOverAsyncCodeFixTests
 {
+    // Wrapping the complete key list again makes EF interpret the array as one key.
+    // https://learn.microsoft.com/dotnet/api/microsoft.entityframeworkcore.dbcontext.findasync
+    [Fact]
+    public Task FindWithExplicitKeyArray_PreservesArray() =>
+        EfLintTestResources.VerifyCodeFixAsync<SyncOverAsyncAnalyzer, SyncOverAsyncCodeFixProvider>(
+            """
+            public class Sample
+            {
+                public async Task<Blog> M(BlogContext db, object[] keys, CancellationToken ct)
+                {
+                    await Task.Yield();
+                    return db.{|EFL2001:Find<Blog>|}(keys);
+                }
+            }
+            """,
+            """
+            public class Sample
+            {
+                public async Task<Blog> M(BlogContext db, object[] keys, CancellationToken ct)
+                {
+                    await Task.Yield();
+                    return await db.FindAsync<Blog>(keys, ct);
+                }
+            }
+            """);
+
     [Fact]
     public async Task ToList_NoToken_Fixed()
     {

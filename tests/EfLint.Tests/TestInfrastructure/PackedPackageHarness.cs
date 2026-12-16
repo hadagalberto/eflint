@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Testing;
 using Xunit;
 
 namespace EfLint.Tests.TestInfrastructure;
@@ -22,6 +26,9 @@ internal static class PackedPackageHarness
     private const string CodeFixesEntry = "analyzers/dotnet/cs/EfLint.CodeFixes.dll";
 
     private static readonly Lazy<Task<string>> SharedPackage = new(PackSharedAsync);
+    private static readonly Lazy<Task<ImmutableArray<MetadataReference>>> ConsumerReferences = new(() =>
+        EfLintTestResources.EfCore.AddPackages(ImmutableArray.Create(new PackageIdentity("Microsoft.EntityFrameworkCore.Sqlite", "8.0.11")))
+            .ResolveAsync(LanguageNames.CSharp, CancellationToken.None));
 
     /// <summary>
     /// Packs the repository once per test run and returns the path of the nupkg. Tests
@@ -48,8 +55,7 @@ internal static class PackedPackageHarness
     /// <summary>
     /// Creates a real SDK-style consumer project that references the packed EfLint package
     /// from a local folder feed and runs <c>dotnet build</c> on it. Packages restore into an
-    /// isolated folder, with the user's global packages folder as a read-only fallback so
-    /// EF Core does not have to be downloaded again.
+    /// isolated folder, with dependencies staged by the solution restore as a fallback.
     /// </summary>
     public static Task<(int ExitCode, string Output)> BuildConsumerProjectAsync(
         string workspace,
@@ -73,16 +79,16 @@ internal static class PackedPackageHarness
         Directory.CreateDirectory(directory);
 
         var feed = Path.GetDirectoryName(packagePath)!;
-        await File.WriteAllTextAsync(Path.Combine(directory, "nuget.config"), $$"""
-            <?xml version="1.0" encoding="utf-8"?>
-            <configuration>
-              <packageSources>
-                <clear />
-                <add key="eflint-local" value="{{feed}}" />
-                <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-              </packageSources>
-            </configuration>
-            """).ConfigureAwait(false);
+        var config = Path.Combine(directory, "nuget.config");
+        var settings = System.Xml.Linq.XDocument.Load(DotNetRunner.OfflineNuGetConfig);
+        settings.Root!.Element("packageSources")!.Add(new System.Xml.Linq.XElement("add",
+            new System.Xml.Linq.XAttribute("key", "eflint-local"),
+            new System.Xml.Linq.XAttribute("value", feed)));
+        settings.Save(config);
+
+        var sdkVersion = targetFramework == "net10.0" ? "10.0.100" : "8.0.100";
+        await File.WriteAllTextAsync(Path.Combine(directory, "global.json"),
+            $$"""{"sdk":{"version":"{{sdkVersion}}","rollForward":"latestFeature"} }""").ConfigureAwait(false);
 
         await File.WriteAllTextAsync(Path.Combine(directory, "Consumer.csproj"), $$"""
             <Project Sdk="Microsoft.NET.Sdk">
@@ -102,20 +108,17 @@ internal static class PackedPackageHarness
 
         await File.WriteAllTextAsync(Path.Combine(directory, "Program.cs"), programSource).ConfigureAwait(false);
 
-        var globalPackages = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
         var arguments = new List<string>
         {
             "build",
             Path.Combine(directory, "Consumer.csproj"),
             "--nologo",
             "-v:m",
+            "-p:ImportDirectoryBuildProps=false",
+            "-p:RestoreConfigFile=" + config,
             "-p:RestorePackagesPath=" + Path.Combine(workspace, "restored-packages"),
+            "-p:RestoreAdditionalProjectFallbackFolders=" + DotNetRunner.PackageRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
         };
-        if (Directory.Exists(globalPackages))
-        {
-            arguments.Add("-p:RestoreAdditionalProjectFallbackFolders=" + globalPackages);
-        }
 
         arguments.AddRange(buildArguments);
         return await DotNetRunner.RunAsync(directory, arguments.ToArray()).ConfigureAwait(false);
@@ -136,6 +139,7 @@ internal static class PackedPackageHarness
             packageDirectory,
             "--nologo",
             "-v:m",
+            "-p:RestoreConfigFile=" + DotNetRunner.OfflineNuGetConfig,
             "-p:VersionSuffix=" + (versionSuffix ?? string.Empty)).ConfigureAwait(false);
 
         Assert.True(exitCode == 0, $"dotnet pack failed:\n{output}");
@@ -190,8 +194,7 @@ internal static class PackedPackageHarness
             "/out:" + Path.Combine(directory, "Consumer.dll"),
         };
 
-        arguments.AddRange(FindFrameworkReferences().Select(path => "/reference:" + path));
-        arguments.AddRange(FindEfCoreReferences().Select(path => "/reference:" + path));
+        arguments.AddRange((await ConsumerReferences.Value.ConfigureAwait(false)).Select(reference => "/reference:" + reference.Display));
         arguments.Add("/analyzer:" + Path.Combine(analyzerDirectory, "EfLint.dll"));
         arguments.Add("/analyzer:" + Path.Combine(analyzerDirectory, "EfLint.CodeFixes.dll"));
         arguments.Add("/analyzerconfig:" + editorConfig);
@@ -205,7 +208,7 @@ internal static class PackedPackageHarness
     }
 
     public static string CreateWorkspace(string prefix) =>
-        Path.Combine(Path.GetTempPath(), $"{prefix}-{Guid.NewGuid():N}");
+        Path.Combine(DotNetRunner.FindRepositoryRoot(), "artifacts", "test-workspaces", $"{prefix}-{Guid.NewGuid():N}");
 
     /// <summary>Best-effort cleanup: build servers may still hold files open on Windows.</summary>
     public static void TryDeleteDirectory(string directory)
@@ -282,60 +285,4 @@ internal static class PackedPackageHarness
         return Path.Combine(sdk, "Roslyn", "bincore", "csc.dll");
     }
 
-    private static IReadOnlyList<string> FindFrameworkReferences()
-    {
-        var root = Path.Combine(FindDotNetRoot(), "packs", "Microsoft.NETCore.App.Ref");
-        var version = Directory.GetDirectories(root)
-            .Where(path => Path.GetFileName(path).StartsWith("8.", StringComparison.Ordinal))
-            .OrderByDescending(path => path, StringComparer.Ordinal)
-            .First();
-        return Directory.GetFiles(Path.Combine(version, "ref", "net8.0"), "*.dll");
-    }
-
-    private static IReadOnlyList<string> FindEfCoreReferences()
-    {
-        var nugetRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
-        string[] packages =
-        {
-            "microsoft.entityframeworkcore",
-            "microsoft.entityframeworkcore.abstractions",
-            "microsoft.entityframeworkcore.relational",
-            "microsoft.entityframeworkcore.sqlite",
-            "microsoft.entityframeworkcore.sqlite.core",
-            "microsoft.extensions.dependencyinjection",
-            "microsoft.extensions.dependencyinjection.abstractions",
-            "microsoft.extensions.logging.abstractions",
-            "microsoft.extensions.caching.memory",
-            "microsoft.extensions.caching.abstractions",
-        };
-
-        var references = new List<string>();
-        foreach (var package in packages)
-        {
-            var root = Path.Combine(nugetRoot, package);
-            if (!Directory.Exists(root))
-            {
-                continue;
-            }
-
-            var version = Directory.GetDirectories(root)
-                .OrderByDescending(path => path, StringComparer.Ordinal)
-                .FirstOrDefault();
-            if (version is null)
-            {
-                continue;
-            }
-
-            var lib = Path.Combine(version, "lib", "net8.0");
-            if (Directory.Exists(lib))
-            {
-                references.AddRange(Directory.GetFiles(lib, "*.dll"));
-            }
-        }
-
-        Assert.True(references.Any(path => path.EndsWith("Microsoft.EntityFrameworkCore.dll", StringComparison.OrdinalIgnoreCase)),
-            "EF Core 8 reference assemblies were not found in the NuGet cache.");
-        return references;
-    }
 }

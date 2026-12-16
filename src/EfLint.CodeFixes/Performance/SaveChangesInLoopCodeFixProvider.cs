@@ -92,10 +92,17 @@ public sealed class SaveChangesInLoopCodeFixProvider : CodeFixProvider
             return false;
         }
 
+        var dataFlow = semanticModel.AnalyzeDataFlow(loop);
+        if (dataFlow is not { Succeeded: true })
+        {
+            return false;
+        }
+
         foreach (var identifier in receiver.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
         {
-            if (semanticModel.GetSymbolInfo(identifier, cancellationToken).Symbol is ILocalSymbol local
-                && IsDeclaredInsideLoop(local, loop, cancellationToken))
+            var symbol = semanticModel.GetSymbolInfo(identifier, cancellationToken).Symbol;
+            if (symbol is ILocalSymbol local && IsDeclaredInsideLoop(local, loop, cancellationToken)
+                || dataFlow.WrittenInside.Contains(symbol, SymbolEqualityComparer.Default))
             {
                 return false;
             }

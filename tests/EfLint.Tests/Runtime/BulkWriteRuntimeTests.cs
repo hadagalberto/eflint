@@ -13,6 +13,8 @@ public class BulkWriteRuntimeTests
     [Theory]
     [InlineData("db.Posts.ExecuteDelete()", 3L, 0L)]
     [InlineData("db.Posts.Where(p => p.Id == 2).ExecuteDelete()", 1L, 2L)]
+    [InlineData("db.Posts.Where(p => true).ExecuteDelete()", 3L, 0L)]
+    [InlineData("db.Posts.Where(p => false).ExecuteDelete()", 0L, 3L)]
     [InlineData("db.Posts.AsNoTracking().TagWith(\"cleanup\").ExecuteDelete()", 3L, 0L)]
     [InlineData("db.Posts.ExecuteUpdate(s => s.SetProperty(p => p.Views, 0))", 3L, 0L)]
     [InlineData("db.Posts.Where(p => p.BlogId == 1).ExecuteUpdate(s => s.SetProperty(p => p.Views, 0))", 2L, 1L)]

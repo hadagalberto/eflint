@@ -3,6 +3,7 @@
 ## Prerequisites
 
 - .NET 8 SDK (see `global.json`)
+- .NET 10 SDK for the EF Core 10 consumer tests
 - Git
 
 ## Workflow

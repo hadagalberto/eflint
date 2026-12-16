@@ -7,6 +7,22 @@ namespace EfLint.Tests.Correctness;
 
 public class ContextAcrossThreadsAnalyzerTests
 {
+    // EF Core requires separate DbContext instances for parallel work, regardless
+    // of how the reference is stored. ForEachAsync can run its bodies concurrently.
+    // https://learn.microsoft.com/ef/core/dbcontext-configuration/#avoiding-dbcontext-threading-issues
+    [Fact]
+    public Task ParallelForEachAsyncUsingContextProperty_Reports() =>
+        EfLintTestResources.VerifyAnalyzerAsync<ContextAcrossThreadsAnalyzer>("""
+            public class Sample
+            {
+                private BlogContext Db { get; } = new BlogContext();
+                public Task M(int[] ids) => Parallel.ForEachAsync(ids, async (id, ct) =>
+                {
+                    await {|EFL2004:Db|}.Blogs.CountAsync(b => b.Id == id, ct);
+                });
+            }
+            """);
+
     [Fact]
     public async Task ParallelForEach_CapturedContext_Reports()
     {

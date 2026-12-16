@@ -8,6 +8,23 @@ namespace EfLint.Tests.Performance;
 
 public class EarlyMaterializationCodeFixTests
 {
+    // https://learn.microsoft.com/dotnet/framework/data/adonet/ef/language-reference/supported-and-unsupported-linq-methods-linq-to-entities
+    // Index-aware predicates and custom comparers have client semantics that the
+    // corresponding EF query operators do not implement.
+    [Theory]
+    [InlineData("Where((blog, index) => index > 0)")]
+    [InlineData("OrderBy(blog => blog.Name, StringComparer.OrdinalIgnoreCase)")]
+    public async Task ClientOnlyOperatorOverloads_NoFix(string operation)
+    {
+        Assert.Equal(0, await CodeFixProbe.CountOffersAsync<EarlyMaterializationAnalyzer, EarlyMaterializationCodeFixProvider>(
+            $$"""
+            public class Sample
+            {
+                public object M(BlogContext db) => db.Blogs.ToList().{{operation}}.ToList();
+            }
+            """, "EFL1001"));
+    }
+
     [Fact]
     public async Task ToListBeforeWhereAndSelect_MovedToEnd()
     {

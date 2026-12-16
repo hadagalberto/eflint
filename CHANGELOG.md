@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Independent audit
+
+- EFL1005 reports unordered `First` and `FirstOrDefault` calls with filters by default.
+  Set `eflint.EFL1005.includeFiltered = false` to retain the filtered-query exemption.
+- Fixed analyzer false positives and missed detections in query ordering, tracking,
+  cancellation, DI lifetime, projections and bulk writes.
+- Hardened raw SQL classification and code fixes. EFL3002 now follows local copies and
+  reachable branches, and EFL3001 withholds rewrites for ambiguous SQL and explicit parameters.
+- Added executable documentation checks and made the test runs use staged dependencies and
+  offline NuGet feeds. See [the audit](docs/AUDIT-CODEX-2026-12.md) for findings and coverage.
+
 ### Changed (2026-12 improvement pass, see docs/IMPROVEMENTS-2026-12.md)
 
 - EFL3001 no longer reports an interpolated string (EF Core 8+) or a concatenation (EF Core 10+)

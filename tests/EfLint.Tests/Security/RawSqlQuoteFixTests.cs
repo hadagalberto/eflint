@@ -1,19 +1,7 @@
-using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using EfLint.Analyzers;
 using EfLint.CodeFixes.Security;
 using EfLint.Tests.TestInfrastructure;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CodeActions;
-using Microsoft.CodeAnalysis.CodeFixes;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Testing;
-using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
 namespace EfLint.Tests.Security;
@@ -26,6 +14,43 @@ namespace EfLint.Tests.Security;
 /// </summary>
 public class RawSqlQuoteFixTests
 {
+    // The raw overload's parameters and C# interpolation formatting have independent
+    // semantics that a switch to the FormattableString overload does not preserve.
+    // https://learn.microsoft.com/ef/core/querying/sql-queries#passing-parameters
+    [Theory]
+    [InlineData("db.Blogs.FromSqlRaw($\"SELECT * FROM Blogs WHERE Id = {id} AND Name = {0}\", name)")]
+    [InlineData("db.Blogs.FromSqlRaw($\"SELECT * FROM Blogs WHERE Name = '{id:D4}'\")")]
+    [InlineData("db.Blogs.FromSqlRaw($\"SELECT * FROM Blogs WHERE Name = '{name,8}'\")")]
+    public async Task ExplicitParametersOrFormatting_NoFix(string call)
+    {
+        Assert.Equal(0, await CodeFixProbe.CountOffersAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
+            $$"""
+            public class Sample
+            {
+                public void M(BlogContext db, int id, string name) => {{call}};
+            }
+            """, "EFL3001"));
+    }
+
+    // C# adds the integers first. EF should receive their sum as one argument.
+    [Fact]
+    public Task AdditionInsideConcatenation_IsOneParameter() =>
+        EfLintTestResources.VerifyCodeFixAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
+            """
+            public class Sample
+            {
+                public object M(BlogContext db, int id, int offset) =>
+                    db.Blogs.FromSqlRaw({|EFL3001:"SELECT * FROM Blogs WHERE Id = " + (id + offset)|});
+            }
+            """,
+            """
+            public class Sample
+            {
+                public object M(BlogContext db, int id, int offset) =>
+                    db.Blogs.FromSql($"SELECT * FROM Blogs WHERE Id = {id + offset}");
+            }
+            """);
+
     [Fact]
     public async Task QuotedInterpolation_FromSqlRaw_SingleQuotesRemoved()
     {
@@ -53,29 +78,21 @@ public class RawSqlQuoteFixTests
     }
 
     [Fact]
-    public async Task QuotedInterpolation_ExecuteSqlRaw_DoubleQuotesRemoved()
+    public async Task DoubleQuotedIdentifierOnRightOfComparison_NoFix()
     {
-        // Hand-derived: the C# \" escape renders a SQL double quote; both the
-        // opening and closing quote around the hole must disappear.
-        await EfLintTestResources.VerifyCodeFixAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
+        // PostgreSQL treats double quotes as identifier delimiters even on the
+        // right of '='. Binding the spelling as a value changes the predicate.
+        // https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS
+        Assert.Equal(0, await CodeFixProbe.CountOffersAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
             """
             public class Sample
             {
                 public void M(BlogContext db, string name)
                 {
-                    db.Database.ExecuteSqlRaw({|EFL3001:$"DELETE FROM Blogs WHERE Name = \"{name}\""|});
+                    db.Database.ExecuteSqlRaw($"DELETE FROM Blogs WHERE Name = \"{name}\"");
                 }
             }
-            """,
-            """
-            public class Sample
-            {
-                public void M(BlogContext db, string name)
-                {
-                    db.Database.ExecuteSql($"DELETE FROM Blogs WHERE Name = {name}");
-                }
-            }
-            """);
+            """, "EFL3001"));
     }
 
     [Fact]
@@ -109,7 +126,7 @@ public class RawSqlQuoteFixTests
     {
         // Only the opening quote is adjacent to the hole. There is no way to know
         // what the closing delimiter is, so offering a fix would guess at SQL.
-        Assert.Equal(0, await CodeFixOfferProbe.CountAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
+        Assert.Equal(0, await CodeFixProbe.CountOffersAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
             """
             public class Sample
             {
@@ -127,7 +144,7 @@ public class RawSqlQuoteFixTests
     {
         // '' is an escaped SQL quote. Removing one quote from a '' run would
         // corrupt the surrounding literal, so no fix may be offered.
-        Assert.Equal(0, await CodeFixOfferProbe.CountAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
+        Assert.Equal(0, await CodeFixProbe.CountOffersAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
             """
             public class Sample
             {
@@ -145,7 +162,7 @@ public class RawSqlQuoteFixTests
     {
         // The text immediately before the hole is 'x', not a quote. The trailing
         // quote belongs to a larger literal and cannot be paired with the hole.
-        Assert.Equal(0, await CodeFixOfferProbe.CountAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
+        Assert.Equal(0, await CodeFixProbe.CountOffersAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
             """
             public class Sample
             {
@@ -163,7 +180,7 @@ public class RawSqlQuoteFixTests
     {
         // One hole is quoted and the other is not: there is no single quote-removal
         // policy that applies to both, so the code fix must stay away.
-        Assert.Equal(0, await CodeFixOfferProbe.CountAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
+        Assert.Equal(0, await CodeFixProbe.CountOffersAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
             """
             public class Sample
             {
@@ -181,7 +198,7 @@ public class RawSqlQuoteFixTests
     {
         // Same safety rule for concatenations: a doubled quote in either literal
         // makes the hole quotation ambiguous.
-        Assert.Equal(0, await CodeFixOfferProbe.CountAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
+        Assert.Equal(0, await CodeFixProbe.CountOffersAsync<RawSqlInjectionAnalyzer, RawSqlToFormattableStringCodeFixProvider>(
             """
             public class Sample
             {
@@ -192,63 +209,5 @@ public class RawSqlQuoteFixTests
             }
             """,
             EfLintDiagnostics.RawSqlInjectionId));
-    }
-}
-
-/// <summary>
-/// Builds a real workspace/compilation, runs the analyzer and asks the code fix
-/// provider to register actions. Used to assert that an unsafe SQL shape gets no
-/// offered fix at all (rather than a silently wrong one).
-/// </summary>
-internal static class CodeFixOfferProbe
-{
-    private static readonly Lazy<Task<ImmutableArray<MetadataReference>>> References =
-        new(() => EfLintTestResources.EfCore.ResolveAsync(LanguageNames.CSharp, CancellationToken.None),
-            LazyThreadSafetyMode.ExecutionAndPublication);
-
-    public static async Task<int> CountAsync<TAnalyzer, TCodeFix>(string code, string diagnosticId)
-        where TAnalyzer : DiagnosticAnalyzer, new()
-        where TCodeFix : CodeFixProvider, new()
-    {
-        using var workspace = new AdhocWorkspace();
-        var projectId = ProjectId.CreateNewId("ProbeProject");
-
-        var projectInfo = ProjectInfo.Create(
-            projectId,
-            VersionStamp.Create(),
-            "ProbeProject",
-            "ProbeProject",
-            LanguageNames.CSharp,
-            compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
-            parseOptions: new CSharpParseOptions(LanguageVersion.Latest),
-            metadataReferences: await References.Value.ConfigureAwait(false));
-
-        workspace.AddProject(projectInfo);
-        var document = workspace.AddDocument(
-            projectId,
-            "Probe.cs",
-            SourceText.From(EfLintTestResources.WithModel(code)))!;
-        var compilation = (await document.Project.GetCompilationAsync().ConfigureAwait(false))!;
-
-        var errors = compilation.GetDiagnostics()
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .ToArray();
-        Assert.True(errors.Length == 0, "Probe source must compile: " + string.Join("; ", errors.Select(e => e.ToString())));
-
-        var diagnostics = await compilation
-            .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new TAnalyzer()))
-            .GetAnalyzerDiagnosticsAsync(CancellationToken.None)
-            .ConfigureAwait(false);
-        var target = diagnostics.FirstOrDefault(d => d.Id == diagnosticId);
-        Assert.NotNull(target);
-
-        var actions = new List<CodeAction>();
-        var context = new CodeFixContext(
-            document,
-            target!,
-            (action, _) => actions.Add(action),
-            CancellationToken.None);
-        await new TCodeFix().RegisterCodeFixesAsync(context).ConfigureAwait(false);
-        return actions.Count;
     }
 }

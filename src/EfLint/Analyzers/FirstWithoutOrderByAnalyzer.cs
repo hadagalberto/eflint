@@ -9,15 +9,7 @@ namespace EfLint.Analyzers;
 
 /// <summary>
 /// EFL1005: First/Last (sync and async) without an explicit ordering.
-/// <para>
-/// <c>First</c>/<c>FirstOrDefault</c> are reported only when the query has neither an
-/// ordering nor a filter (a predicate argument or a <c>Where</c> in the chain). That is the
-/// same condition as EF Core's own <c>CoreEventId.FirstWithoutOrderByAndFilterWarning</c>:
-/// a filtered lookup such as <c>First(p =&gt; p.Id == id)</c> is usually deterministic. The
-/// option <c>eflint.EFL1005.includeFiltered = true</c> reports filtered queries too.
-/// <c>Last</c>/<c>LastOrDefault</c> are always reported without an ordering: EF Core
-/// cannot translate them and throws.
-/// </para>
+/// Filtered First calls can be excluded with eflint.EFL1005.includeFiltered = false.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FirstWithoutOrderByAnalyzer : DiagnosticAnalyzer
@@ -59,7 +51,7 @@ public sealed class FirstWithoutOrderByAnalyzer : DiagnosticAnalyzer
         var invocation = (IInvocationOperation)context.Operation;
         var name = invocation.TargetMethod.Name;
         var isLast = LastNames.Contains(name);
-        if (!isLast && !FirstNames.Contains(name))
+        if ((!isLast && !FirstNames.Contains(name)) || !QueryChain.IsMaterializer(invocation.TargetMethod, symbols))
         {
             return;
         }
@@ -85,7 +77,7 @@ public sealed class FirstWithoutOrderByAnalyzer : DiagnosticAnalyzer
         }
 
         var isFiltered = hasFilter || HasPredicateArgument(invocation, source);
-        if (!isLast && isFiltered && !options.GetBool(IncludeFilteredOption, defaultValue: false))
+        if (!isLast && isFiltered && !options.GetBool(IncludeFilteredOption, defaultValue: true))
         {
             return;
         }
@@ -106,11 +98,22 @@ public sealed class FirstWithoutOrderByAnalyzer : DiagnosticAnalyzer
         var current = RawSqlHelpers.Unwrap(source);
         for (var depth = 0; depth < MaxChainDepth && current is not null; depth++)
         {
+            if (QueryChain.TryGetLocalValue(current, out var localValue))
+            {
+                current = RawSqlHelpers.Unwrap(localValue!);
+                continue;
+            }
+
             if (current is IInvocationOperation invocation)
             {
-                if (IsOrderingOperator(invocation.TargetMethod, symbols))
+                if (QueryChain.IsOrderingOperator(invocation.TargetMethod, symbols))
                 {
                     return (true, hasFilter);
+                }
+
+                if (QueryChain.ResetsOrdering(invocation.TargetMethod, symbols))
+                {
+                    return (false, hasFilter);
                 }
 
                 hasFilter |= QueryChain.IsQueryOperatorNamed(invocation.TargetMethod, symbols, "Where");
@@ -154,14 +157,6 @@ public sealed class FirstWithoutOrderByAnalyzer : DiagnosticAnalyzer
         }
 
         return false;
-    }
-
-    private static bool IsOrderingOperator(IMethodSymbol method, EfSymbols symbols)
-    {
-        return QueryChain.IsQueryOperatorNamed(method, symbols, "OrderBy")
-            || QueryChain.IsQueryOperatorNamed(method, symbols, "OrderByDescending")
-            || QueryChain.IsQueryOperatorNamed(method, symbols, "ThenBy")
-            || QueryChain.IsQueryOperatorNamed(method, symbols, "ThenByDescending");
     }
 
     /// <summary>Returns the queryable receiver of an invocation (instance or LINQ source argument).</summary>

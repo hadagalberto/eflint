@@ -25,7 +25,10 @@ public class UnfilteredBulkWriteAnalyzerTests
     [InlineData("db.Blogs.IgnoreQueryFilters().{|EFL3003:ExecuteDelete|}();")]
     [InlineData("db.Blogs.OrderBy(b => b.Id).{|EFL3003:ExecuteDelete|}();")]
     [InlineData("RelationalQueryableExtensions.{|EFL3003:ExecuteDelete|}(db.Blogs);")]
+    [InlineData("RelationalQueryableExtensions.{|EFL3003:ExecuteUpdate|}(setPropertyCalls: s => s.SetProperty(b => b.Name, \"x\"), source: db.Blogs);")]
     [InlineData("var set = db.Blogs; set.{|EFL3003:ExecuteDelete|}();")]
+    // A true predicate retains all rows. See BulkWriteRuntimeTests for the SQLite oracle.
+    [InlineData("db.Blogs.Where(b => true).{|EFL3003:ExecuteDelete|}();")]
     public Task UnfilteredBulkWrite_Reports(string statement) =>
         Verify(statement);
 
@@ -63,7 +66,7 @@ public class UnfilteredBulkWriteAnalyzerTests
     [InlineData("db.Blogs.Where(b => b.Id > 10).ExecuteUpdate(s => s.SetProperty(b => b.Name, \"x\"));")]
     [InlineData("db.Blogs.AsNoTracking().Where(b => b.Id == 1).TagWith(\"x\").ExecuteDelete();")]
     [InlineData("db.Blogs.OrderBy(b => b.Id).Take(10).ExecuteDelete();")]
-    [InlineData("db.Blogs.Where(b => true).ExecuteDelete();")]
+    [InlineData("db.Blogs.Where(b => false).ExecuteDelete();")]
     [InlineData("IQueryable<Blog> query = db.Blogs; if (ct.CanBeCanceled) { query = query.Where(b => b.Id == 1); } query.ExecuteDelete();")]
     [InlineData("db.Blogs.Remove(new Blog()); db.SaveChanges();")]
     [InlineData("db.Database.ExecuteSqlRaw(\"DELETE FROM Blogs WHERE Id = 1\");")]

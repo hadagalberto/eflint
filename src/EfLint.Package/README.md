@@ -14,8 +14,9 @@ cd path/to/YourProject
 dotnet add package EfLint --source path/to/eflint-packages
 ```
 
-NuGet caches a package by id and version. When you rebuild the package after pulling new
-commits, give it a new version so your project does not keep the cached copy:
+NuGet caches a package by id and version. When you rebuild after pulling new commits,
+give the package a new version. Run `dotnet pack` from the same directory as before,
+then run `dotnet add package` from your project's directory.
 
 ```shell
 dotnet pack eflint/src/EfLint.Package/EfLint.Package.csproj -c Release -o ./eflint-packages -p:VersionSuffix=local.2
@@ -42,7 +43,7 @@ dotnet build -p:EfLintEnabled=false
 | EFL1002 | Performance | `Count()` compared with zero/one instead of `Any()`. |
 | EFL1003 | Performance | Read-only query without `AsNoTracking()`. |
 | EFL1004 | Performance | Possible N+1 query pattern in a loop. |
-| EFL1005 | Performance | Unfiltered `First`/`FirstOrDefault` (sync or async), or any `Last`, without `OrderBy`. |
+| EFL1005 | Performance | `First`/`FirstOrDefault` or `Last`/`LastOrDefault` without `OrderBy` (sync or async). |
 | EFL1006 | Performance | `Skip`/`Take` without `OrderBy`. |
 | EFL1007 | Performance | `SaveChanges` inside a loop. |
 | EFL1008 | Performance | Entity loaded only to be deleted or updated. |
@@ -65,6 +66,7 @@ dotnet build -p:EfLintEnabled=false
 All rules are configurable through `.editorconfig`, for example:
 
 ```ini
+[*.cs]
 dotnet_diagnostic.EFL3001.severity = error
 eflint.provider = postgres
 ```

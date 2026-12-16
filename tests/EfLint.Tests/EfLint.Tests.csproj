@@ -23,6 +23,25 @@
          real EF Core 8 reference assemblies to csc on a clean CI agent. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="8.0.11" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.11" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Proxies" Version="8.0.11" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.11" />
+    <PackageDownload Include="Microsoft.NETCore.App.Ref" Version="[8.0.0]" />
+    <!-- Stage the net10.0 consumer's dependencies at restore time. PackageDownload
+         keeps its framework and assemblies out of the net8.0 test host. -->
+    <PackageDownload Include="Microsoft.EntityFrameworkCore" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.EntityFrameworkCore.Abstractions" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.EntityFrameworkCore.Analyzers" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.EntityFrameworkCore.Relational" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.Extensions.Caching.Abstractions" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.Extensions.Caching.Memory" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.Extensions.Configuration.Abstractions" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.Extensions.DependencyInjection" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.Extensions.Logging" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.Extensions.Logging.Abstractions" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.Extensions.Options" Version="[10.0.15]" />
+    <PackageDownload Include="Microsoft.Extensions.Primitives" Version="[10.0.15]" />
+    <AssemblyMetadata Include="NuGetPackageRoot" Value="$(NuGetPackageRoot)" />
   </ItemGroup>
 
   <ItemGroup>

@@ -19,6 +19,7 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
     internal const string AsyncNameProperty = "AsyncName";
     internal const string CancellationTokenProperty = "CancellationToken";
     internal const string IsFindProperty = "IsFind";
+    internal const string FindKeyArgumentIndexProperty = "FindKeyArgumentIndex";
     internal const string EntityTypeProperty = "EntityType";
 
     private static readonly IReadOnlyDictionary<string, string> AsyncNames = new Dictionary<string, string>
@@ -157,6 +158,13 @@ public sealed class SyncOverAsyncAnalyzer : DiagnosticAnalyzer
         if (isFind && method.TypeArguments.Length > 0)
         {
             properties = properties.Add(EntityTypeProperty, method.TypeArguments[0].ToDisplayString());
+        }
+
+        if (isFind && invocation.Arguments.FirstOrDefault(argument => argument.ArgumentKind == ArgumentKind.ParamArray)
+            ?.Parameter is { } keyParameter)
+        {
+            properties = properties.Add(FindKeyArgumentIndexProperty,
+                keyParameter.Ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         // ExecuteSqlRaw(sql, a, b) becomes ExecuteSqlRawAsync(sql, params object[]): an

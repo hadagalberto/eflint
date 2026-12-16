@@ -245,7 +245,7 @@ public class RawSqlInjectionAnalyzerTests
     {
         var test = new CSharpAnalyzerTest<RawSqlInjectionAnalyzer, DefaultVerifier>
         {
-            ReferenceAssemblies = ReferenceAssemblies.Net.Net80,
+            ReferenceAssemblies = EfLintTestResources.Net80,
             TestCode = """
                 public class FakeDb
                 {

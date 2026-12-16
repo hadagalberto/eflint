@@ -17,6 +17,7 @@ namespace EfLint.Infrastructure;
 internal static class QueryChain
 {
     private const int MaxChainDepth = 64;
+    private const int MaxTraversalSteps = 256;
 
     // Semantic models are immutable per compilation. Factories declared in other
     // syntax trees used to call Compilation.GetSemanticModel(tree) on every visit;
@@ -48,14 +49,16 @@ internal static class QueryChain
     /// <summary>True when the operation is a query rooted in a DbContext/DbSet.</summary>
     public static bool IsEfQuery(IOperation operation, EfSymbols symbols)
     {
-        return IsEfQuery(operation, symbols, operation.SemanticModel, NewVisitedMethods());
+        var remainingSteps = MaxTraversalSteps;
+        return IsEfQuery(operation, symbols, operation.SemanticModel, NewVisitedMethods(), ref remainingSteps);
     }
 
     private static bool IsEfQuery(
         IOperation operation,
         EfSymbols symbols,
         SemanticModel? model,
-        HashSet<IMethodSymbol> visitedMethods)
+        HashSet<IMethodSymbol> visitedMethods,
+        ref int remainingSteps)
     {
         var current = RawSqlHelpers.Unwrap(operation);
         if (!symbols.HasEntityFrameworkCore || !symbols.IsQueryableType(current.Type))
@@ -63,7 +66,7 @@ internal static class QueryChain
             return false;
         }
 
-        for (var depth = 0; depth < MaxChainDepth && current is not null; depth++)
+        for (var depth = 0; depth < MaxChainDepth && current is not null && remainingSteps-- > 0; depth++)
         {
             if (IsQueryRoot(current, symbols))
             {
@@ -91,7 +94,7 @@ internal static class QueryChain
 
                         foreach (var value in returns)
                         {
-                            if (!IsEfQuery(value, symbols, value.SemanticModel ?? model, visitedMethods))
+                            if (!IsEfQuery(value, symbols, value.SemanticModel ?? model, visitedMethods, ref remainingSteps))
                             {
                                 return false;
                             }
@@ -131,8 +134,8 @@ internal static class QueryChain
                     continue;
 
                 case IConditionalOperation conditional:
-                    return (conditional.WhenTrue is not null && IsEfQuery(conditional.WhenTrue, symbols, model, visitedMethods))
-                        || (conditional.WhenFalse is not null && IsEfQuery(conditional.WhenFalse, symbols, model, visitedMethods));
+                    return (conditional.WhenTrue is not null && IsEfQuery(conditional.WhenTrue, symbols, model, visitedMethods, ref remainingSteps))
+                        || (conditional.WhenFalse is not null && IsEfQuery(conditional.WhenFalse, symbols, model, visitedMethods, ref remainingSteps));
 
                 default:
                     return false;
@@ -199,7 +202,8 @@ internal static class QueryChain
     /// </summary>
     public static IOperation? FindContextRoot(IOperation operation, EfSymbols symbols)
     {
-        return FindContextRoot(operation, symbols, operation.SemanticModel, NewVisitedMethods(), null);
+        var remainingSteps = MaxTraversalSteps;
+        return FindContextRoot(operation, symbols, operation.SemanticModel, NewVisitedMethods(), null, ref remainingSteps);
     }
 
     private static IOperation? FindContextRoot(
@@ -207,7 +211,8 @@ internal static class QueryChain
         EfSymbols symbols,
         SemanticModel? model,
         HashSet<IMethodSymbol> visitedMethods,
-        IReadOnlyDictionary<IParameterSymbol, IOperation>? substitutions)
+        IReadOnlyDictionary<IParameterSymbol, IOperation>? substitutions,
+        ref int remainingSteps)
     {
         var current = RawSqlHelpers.Unwrap(operation);
         if (!symbols.HasEntityFrameworkCore || !symbols.IsQueryableType(current.Type))
@@ -215,7 +220,7 @@ internal static class QueryChain
             return null;
         }
 
-        for (var depth = 0; depth < MaxChainDepth && current is not null; depth++)
+        for (var depth = 0; depth < MaxChainDepth && current is not null && remainingSteps-- > 0; depth++)
         {
             if (current is IMemberReferenceOperation member
                 && symbols.IsDbContextType(member.Instance?.Type)
@@ -252,7 +257,7 @@ internal static class QueryChain
                     {
                         foreach (var returned in returns)
                         {
-                            var root = FindContextRoot(returned, symbols, returned.SemanticModel ?? model, visitedMethods, factorySubstitutions);
+                            var root = FindContextRoot(returned, symbols, returned.SemanticModel ?? model, visitedMethods, factorySubstitutions, ref remainingSteps);
                             if (root is not null)
                             {
                                 return root;
@@ -289,7 +294,7 @@ internal static class QueryChain
                 case IConditionalOperation conditional:
                     if (conditional.WhenTrue is not null)
                     {
-                        var root = FindContextRoot(conditional.WhenTrue, symbols, model, visitedMethods, substitutions);
+                        var root = FindContextRoot(conditional.WhenTrue, symbols, model, visitedMethods, substitutions, ref remainingSteps);
                         if (root is not null)
                         {
                             return root;
@@ -298,7 +303,7 @@ internal static class QueryChain
 
                     return conditional.WhenFalse is null
                         ? null
-                        : FindContextRoot(conditional.WhenFalse, symbols, model, visitedMethods, substitutions);
+                        : FindContextRoot(conditional.WhenFalse, symbols, model, visitedMethods, substitutions, ref remainingSteps);
 
                 default:
                     return null;
@@ -331,6 +336,14 @@ internal static class QueryChain
     {
         return method.Name == name && IsQueryOperator(method, symbols);
     }
+
+    internal static bool IsOrderingOperator(IMethodSymbol method, EfSymbols symbols) =>
+        method.Name is "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending"
+        && IsQueryOperator(method, symbols);
+
+    internal static bool ResetsOrdering(IMethodSymbol method, EfSymbols symbols) =>
+        method.Name is "Distinct" or "GroupBy" or "Union" or "Concat" or "Except" or "Intersect"
+        && IsQueryOperator(method, symbols);
 
     /// <summary>True when the argument value is a lambda expression.</summary>
     public static bool IsLambda(IArgumentOperation? argument)
@@ -375,7 +388,7 @@ internal static class QueryChain
         return current;
     }
 
-    private static bool TryGetLocalValue(IOperation current, out IOperation? value)
+    internal static bool TryGetLocalValue(IOperation current, out IOperation? value)
     {
         value = null;
         if (current is not ILocalReferenceOperation local)

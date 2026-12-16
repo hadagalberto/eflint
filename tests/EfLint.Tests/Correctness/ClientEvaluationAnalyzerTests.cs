@@ -7,6 +7,35 @@ namespace EfLint.Tests.Correctness;
 
 public class ClientEvaluationAnalyzerTests
 {
+    // SQLite maps Abs and Trim. Its EF provider does not translate Unicode normalization.
+    // https://learn.microsoft.com/ef/core/providers/sqlite/functions
+    [Theory]
+    [InlineData("Math.Abs(b.Id) > 0")]
+    [InlineData("b.Name.Trim() == name")]
+    [InlineData("b.Name.{|EFL2003:Normalize|}() == name")]
+    public Task CuratedBclMappings(string predicate) =>
+        EfLintTestResources.VerifyAnalyzerAsync<ClientEvaluationAnalyzer>($$"""
+            public class Sample
+            {
+                public object M(BlogContext db, string name) => db.Blogs.Where(b => {{predicate}}).ToList();
+            }
+            """);
+
+    // https://learn.microsoft.com/ef/core/querying/client-eval#unsupported-client-evaluation
+    // The predicate consumes the projection in SQL. An unfiltered First can run
+    // the same projection after selecting its row.
+    [Theory]
+    [InlineData("db.Blogs.Select(b => {|EFL2003:Normalize|}(b.Name)).First(name => name != null)")]
+    [InlineData("db.Blogs.Select(b => Normalize(b.Name)).First()")]
+    public Task TerminalOperatorUsesProjectionInPredicateOrReturnsIt(string query) =>
+        EfLintTestResources.VerifyAnalyzerAsync<ClientEvaluationAnalyzer>($$"""
+            public class Sample
+            {
+                public string M(BlogContext db) => {{query}};
+                private static string Normalize(string name) => name.Trim();
+            }
+            """);
+
     [Fact]
     public async Task UserMethod_InWhereLambda_Reports()
     {
