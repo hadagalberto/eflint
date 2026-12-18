@@ -26,8 +26,14 @@ internal static class PackedPackageHarness
     private const string CodeFixesEntry = "analyzers/dotnet/cs/EfLint.CodeFixes.dll";
 
     private static readonly Lazy<Task<string>> SharedPackage = new(PackSharedAsync);
+    // The references resolve offline from the test project's restored packages. That restore
+    // pins SQLitePCLRaw.bundle_e_sqlite3 to the patched 2.1.12 (tests/EfLint.Tests/Directory.Build.targets),
+    // so the 2.1.6 that EF Core Sqlite 8.0.11 asks for is not in a clean package cache: name the
+    // pinned version here too, or the resolver fails with "Unable to resolve dependency".
     private static readonly Lazy<Task<ImmutableArray<MetadataReference>>> ConsumerReferences = new(() =>
-        EfLintTestResources.EfCore.AddPackages(ImmutableArray.Create(new PackageIdentity("Microsoft.EntityFrameworkCore.Sqlite", "8.0.11")))
+        EfLintTestResources.EfCore.AddPackages(ImmutableArray.Create(
+                new PackageIdentity("Microsoft.EntityFrameworkCore.Sqlite", "8.0.11"),
+                new PackageIdentity("SQLitePCLRaw.bundle_e_sqlite3", "2.1.12")))
             .ResolveAsync(LanguageNames.CSharp, CancellationToken.None));
 
     /// <summary>

@@ -10,11 +10,11 @@ using Xunit;
 namespace EfLint.Tests.Integration;
 
 /// <summary>
-/// P1-6: the package is not on NuGet.org, so a bare <c>dotnet add package EfLint</c> in an
-/// install section fails with NU1101 (or, worse, installs an unrelated package of the same
-/// id). Every install command in every README must point at a local feed with
-/// <c>--source</c>. Set <c>EFLINT_PUBLISHED=true</c> once the package is published to allow
-/// the bare command.
+/// P1-6: EfLint is published to NuGet.org by the release workflow (owner decision, 2026-12),
+/// so the first install command in every README is the bare <c>dotnet add package EfLint</c>.
+/// The build-from-source commands that follow install a locally packed version, so each of them
+/// must point at the local feed with <c>--source</c>; without it NuGet looks for that version on
+/// NuGet.org and fails with NU1102.
 /// </summary>
 [Collection(PackedPackageCollection.Name)]
 public class ReadmeInstallInstructionsTests
@@ -28,7 +28,7 @@ public class ReadmeInstallInstructionsTests
 
     [Theory]
     [MemberData(nameof(Readmes))]
-    public void InstallSection_InstallsFromLocalSourceUntilPublished(string relativePath)
+    public void InstallSection_InstallsFromNuGetFirstAndLocalBuildsFromTheirFeed(string relativePath)
     {
         var path = Path.Combine(DotNetRunner.FindRepositoryRoot(), relativePath);
         var commands = GetInstallCodeLines(File.ReadAllText(path))
@@ -36,17 +36,15 @@ public class ReadmeInstallInstructionsTests
             .ToList();
 
         Assert.True(commands.Count > 0, $"{relativePath} has no 'dotnet add package EfLint' command in its install section.");
+        Assert.True(
+            commands[0] == "dotnet add package EfLint",
+            $"{relativePath}: the first install command must be 'dotnet add package EfLint' (from NuGet.org), not '{commands[0]}'.");
 
-        if (string.Equals(Environment.GetEnvironmentVariable("EFLINT_PUBLISHED"), "true", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        foreach (var command in commands)
+        foreach (var command in commands.Skip(1))
         {
             Assert.True(
                 command.Contains("--source", StringComparison.Ordinal),
-                $"{relativePath}: '{command}' installs from NuGet.org, where EfLint is not published. Add --source <local feed>.");
+                $"{relativePath}: '{command}' installs a locally built package without --source, so NuGet would look for it on NuGet.org. Add --source <local feed>.");
         }
     }
 

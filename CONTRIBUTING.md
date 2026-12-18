@@ -32,7 +32,9 @@ each rule reports) in an ordinary `[Fact]`. Run the timing tests alone, on an id
 EFLINT_PERF=1 dotnet test --filter Category=Perf
 ```
 
-Never weaken a test to make a build green — fix the root cause. Do not push or publish; commits stay local.
+Never weaken a test to make a build green — fix the root cause. Do not publish packages by hand:
+the package reaches NuGet.org only through the release workflow (`.github/workflows/release.yml`),
+when a `v*` tag matching `VersionPrefix` is pushed.
 
 ## Line endings
 
