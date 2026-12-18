@@ -60,5 +60,5 @@ All diagnostics configurable via `.editorconfig` (`dotnet_diagnostic.EFL1001.sev
 - README: rules table with links, install, configuration, screenshots not required.
 
 ## Hard constraints
-- Never run `git push`, `gh`, `dotnet nuget push`, or publish anything. Commit locally after each milestone. Stay inside this repository.
+- Never run `dotnet nuget push` or publish by hand. The package is published to NuGet.org only by `.github/workflows/release.yml` when a `v*` tag matching `VersionPrefix` is pushed (owner decision, 2026-12; this replaces the original "never publish" rule). Stay inside this repository.
 - Verify EF Core API names against the actual referenced EF Core assemblies (inspect them), never guess method names.

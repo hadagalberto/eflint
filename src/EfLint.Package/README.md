@@ -1,11 +1,24 @@
 # EfLint
 
+[![NuGet](https://img.shields.io/nuget/v/EfLint.svg)](https://www.nuget.org/packages/EfLint)
+
 Roslyn analyzers and code fixes for Entity Framework Core. EfLint catches EF Core performance, correctness and security pitfalls at compile time.
 
 ## Install
 
-EfLint is not on NuGet.org yet. Build the package from source and install it from a local
-folder feed:
+Add the package to the project you want to analyze:
+
+```shell
+dotnet add package EfLint
+```
+
+The package only adds analyzers and code fixes: it is a development dependency, so it adds no
+runtime reference and does not flow to projects that consume yours.
+
+### Building from source
+
+To try changes that are not released yet, build the package from source and install it from a
+local folder feed:
 
 ```shell
 git clone https://github.com/hadagalberto/eflint.git
@@ -22,8 +35,6 @@ then run `dotnet add package` from your project's directory.
 dotnet pack eflint/src/EfLint.Package/EfLint.Package.csproj -c Release -o ./eflint-packages -p:VersionSuffix=local.2
 dotnet add package EfLint --source path/to/eflint-packages --version 0.1.0-local.2
 ```
-
-Once the package is published, `dotnet add package EfLint` alone will be enough.
 
 ### Turning EfLint off
 

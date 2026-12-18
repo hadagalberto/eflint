@@ -7,8 +7,8 @@
     <IsPackable>true</IsPackable>
     <NoBuild>false</NoBuild>
     <PackageId>EfLint</PackageId>
-    <!-- Override at pack time with -p:Version=1.2.3 (the release workflow does this) or
-         add a suffix with -p:VersionSuffix=dev. -->
+    <!-- The release workflow publishes this version when a matching v<VersionPrefix> tag is
+         pushed. Add a suffix for local builds with -p:VersionSuffix=dev. -->
     <VersionPrefix>0.1.0</VersionPrefix>
     <Title>EfLint — EF Core Roslyn analyzers</Title>
     <Description>Roslyn analyzers and code fixes that catch EF Core performance, correctness and security pitfalls at compile time.</Description>

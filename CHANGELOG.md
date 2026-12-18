@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.1.0] — 2026-12-18
+
+First release on NuGet.org: the `EfLint` analyzer package
+(`dotnet add package EfLint`), with every change below.
+
+### Release
+
+- `release.yml` publishes the package on every `v*` tag that matches the package's
+  `VersionPrefix` and has a dated section here. It builds with warnings as errors, runs the
+  tests, packs and checks the package layout, then pushes it with NuGet Trusted Publishing
+  (a GitHub OIDC token exchanged for a short-lived key, no stored API key) from the `nuget`
+  environment. A 409 from nuget.org passes only if that version can really be downloaded,
+  so a reserved or foreign ID is not mistaken for "already exists".
+- README, package README, CONTRIBUTING and SPEC: EfLint now installs from NuGet.org; building
+  from source stays documented for unreleased changes.
+
 ### Independent audit
 
 - EFL1005 reports unordered `First` and `FirstOrDefault` calls with filters by default.
@@ -34,7 +50,8 @@ All notable changes to this project are documented in this file.
 - EFL1003 uses a conservative escape analysis: anything that may leave the method, be mutated or
   be stored is treated as tracked-on-purpose and not reported.
 - The analyzers target Roslyn 4.8, so they load on every .NET 8 SDK from 8.0.100.
-- README install instructions build the package from source (it is not on NuGet.org yet).
+- README install instructions build the package from source with a local `--source` feed
+  (before 0.1.0 the package was not on NuGet.org).
 
 ### Fixed (2026-12 improvement pass)
 
@@ -75,8 +92,8 @@ All notable changes to this project are documented in this file.
 - CI: a consumer smoke test installs the packed package into a fresh console project on
   SDK 8.0.100/EF Core 8, EF Core 9 and net10.0/EF Core 10, applies the fixes with
   `dotnet format analyzers` and rebuilds. The nupkg is uploaded as a workflow artifact.
-- Package metadata: icon, project URL, release notes; `VersionSuffix` support; a manual-only
-  release workflow that never publishes on push.
+- Package metadata: icon, project URL, release notes; `VersionSuffix` support; a release
+  workflow (manual at first, replaced for 0.1.0 by the tag-driven one under "Release").
 - Tests that compile fixed code and run it against SQLite in memory, run EF Core's own analyzer
   next to EfLint, and build real consumer projects from the packed package.
 
